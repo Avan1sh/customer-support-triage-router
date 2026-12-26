@@ -30,6 +30,8 @@ are actually sent. The policies below are written as a real store would present 
 - Exchanges: return the original for a refund and place a new order.
 - Pierced jewellery and intimates can't be returned, for hygiene reasons, unless they
   arrive faulty.
+- The Shadow Silk Corset is not covered by that exception. It can be returned or
+  exchanged like any other item, under the same conditions.
 - Faulty or wrongly sent items are refunded in full, including shipping.
 
 ## Sizes
