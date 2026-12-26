@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from './api.js'
+import { api, WORKSPACE_ONLY } from './api.js'
 
 // Shows `page` to a signed-in agent, and the sign-in form to everyone else.
 export default function AgentArea({ page: Page }) {
@@ -8,6 +8,7 @@ export default function AgentArea({ page: Page }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    document.title = 'Support workspace'
     api('/auth/me')
       .then(setAgent)
       .catch((err) => {
@@ -58,7 +59,7 @@ function SignIn({ onSignedIn, initialError }) {
         <button disabled={busy} className="w-full rounded-lg bg-indigo-600 text-white py-2.5 font-medium hover:bg-indigo-700 disabled:opacity-60">
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        <Link to="/" className="block text-center text-sm text-gray-500 hover:text-gray-900">Back to the store</Link>
+        {!WORKSPACE_ONLY && <Link to="/" className="block text-center text-sm text-gray-500 hover:text-gray-900">Back to the store</Link>}
       </form>
     </div>
   )

@@ -1,6 +1,6 @@
 import pytest
 
-from app.auth import save_agent
+from app.auth import create_first_agent, list_agents, save_agent
 from tests.conftest import AGENT
 
 
@@ -45,3 +45,15 @@ def test_repeated_failures_are_blocked(client):
         401, 401, 401, 401, 401, 429,
     ]
     assert client.post("/auth/login", json=AGENT).status_code == 429
+
+
+def test_first_agent_comes_from_the_environment(client, monkeypatch):
+    monkeypatch.setenv("FIRST_AGENT_EMAIL", AGENT["email"])
+    monkeypatch.setenv("FIRST_AGENT_PASSWORD", AGENT["password"])
+    create_first_agent()
+    assert client.post("/auth/login", json=AGENT).status_code == 200
+
+    # Later starts change nothing, so a new password chosen since then stays.
+    monkeypatch.setenv("FIRST_AGENT_EMAIL", "second@example.com")
+    create_first_agent()
+    assert [a.email for a in list_agents()] == [AGENT["email"]]

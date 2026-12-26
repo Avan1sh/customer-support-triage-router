@@ -8,13 +8,14 @@ langchain-groq>=1.1.2
 python-dotenv>=1.0.0
 pydantic>=2.7.0
 
-# Phase 3 - embeddings & vector store
+# Phase 3 - embeddings (the app uses ChromaDB only for its embedding model)
 chromadb>=0.5.0
 tokenizers<1.0   # 1.0 removed methods that ChromaDB's embedding model calls
-langchain-chroma>=0.1.0
 
-# Phase 3 - relational persistence
+# Phase 3 - relational persistence, with vectors
 SQLAlchemy>=2.0.0
+psycopg[binary]>=3.2
+pgvector>=0.3.0
 
 # Phase 4 - multi-agent / stateful workflows
 langgraph>=0.2.0

@@ -1,3 +1,4 @@
-# Everything needed to run the tests:  python -m pytest
+# Everything needed to run the tests (python -m pytest) and the experiments
 -r requirements.txt
 pytest>=8.0.0
+langchain-chroma>=0.1.0

@@ -10,8 +10,8 @@ from app.db import session as db_session
 from app.db.models import Ticket
 from app.draft import _build_inputs
 from app.llm import structured_model
+from app.precedent import SimilarTicket, similar_tickets
 from app.schemas import EscalationDecision
-from app.vector_store import add_tickets, get_vector_store
 
 
 def test_triage_and_escalation_run_in_parallel(client, llm, monkeypatch):
@@ -29,22 +29,21 @@ def test_triage_and_escalation_run_in_parallel(client, llm, monkeypatch):
     assert client.post("/tickets", json={"text": "Help me"}).status_code == 200
 
 
-def test_ticket_is_not_its_own_precedent():
-    get_vector_store().reset_collection()
-    add_tickets(
-        ["My card was charged twice", "An older ticket", "From before ids were stored"],
-        [
-            {"category": "Billing", "ticket_id": 1},
-            {"category": "Account", "ticket_id": 2},
-            {"category": "Technical"},
-        ],
-    )
-    precedent = _build_inputs({"ticket_id": 1, "ticket": "My card was charged twice"})[
-        "precedent"
-    ]
+def test_ticket_is_not_its_own_precedent(submit):
+    submit("An older ticket")
+    ticket_id = submit("My card was charged twice")
+    inputs = {"ticket_id": ticket_id, "ticket": "My card was charged twice"}
+    precedent = _build_inputs(inputs)["precedent"]
     assert "charged twice" not in precedent
     assert "An older ticket" in precedent
-    assert "From before ids were stored" in precedent
+
+
+def test_closest_tickets_come_first(submit):
+    for text in ("one", "two", "three", "four"):
+        submit(text)
+    closest = similar_tickets("three", k=2)
+    assert len(closest) == 2
+    assert closest[0] == SimilarTicket("Billing", "three")
 
 
 def test_schema_is_enforced_by_the_model():

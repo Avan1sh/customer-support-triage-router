@@ -8,7 +8,7 @@ Demonstrates:
   2. similarity_search_with_score()  -> raw distances (lower = closer).
   3. .as_retriever()                 -> a Runnable that drops into LCEL chains.
 """
-from app.vector_store import get_vector_store, add_tickets, search_similar
+from chroma_store import get_vector_store, add_tickets, search_similar
 
 # --- A small 'history' of past resolved tickets, with metadata ---
 PAST_TICKETS = [

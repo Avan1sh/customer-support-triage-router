@@ -40,18 +40,14 @@ the loop for anything sensitive.
                  │ run_triage()                 │ repository
                  ▼                              ▼
  ┌─────────────────────────────────┐   ┌──────────────────────┐
- │ LangGraph workflow              │   │ SQLite (system of     │
- │  triage(RAG) ∥ escalation →     │   │ record) — tickets,    │
- │  route → persist                │   │ history, agents       │
- │  then in background: draft      │   └──────────────────────┘
- └───────┬─────────────────────────┘   ┌──────────────────────┐
-         │ retrieve precedent          │ ChromaDB (vector      │
-         └────────────────────────────▶│ index) — semantic     │
-                 ▲ index new ticket     │ similarity search     │
-                 └──────────────────────┴──────────────────────┘
+ │ LangGraph workflow              │   │ Postgres when hosted, │
+ │  triage(RAG) ∥ escalation →     │◀─▶│ SQLite locally:       │
+ │  route → persist                │   │ tickets, embeddings,  │
+ │  then in background: draft      │   │ history, agents       │
+ └───────────────┬─────────────────┘   └──────────────────────┘
                  │ background task
                  ▼
-            Email (SMTP)
+            Email (Brevo or SMTP)
 ```
 
 The LLM is **one component** inside a mostly-deterministic system. Routing,
@@ -68,11 +64,11 @@ uses Pydantic schemas via tool-calling (`with_structured_output`). This makes
 category/priority *typed and validated* — invalid output errors loudly instead
 of silently misrouting. Trade-off: requires a tool-calling-capable model.
 
-**Dual store (SQLite + ChromaDB).** Relational DB answers exact/structured
-queries ("all open Critical billing tickets", analytics); the vector store
-answers semantic ones ("similar past tickets"). They serve different query
-shapes, so we run both and keep them in sync via one write path
-(`service` / `persist` node). Trade-off: two stores to keep consistent.
+**One store for tickets and vectors.** Each ticket's embedding sits in the ticket
+database (pgvector on Postgres, a small function on SQLite), so there is one thing
+to host and back up, and a corrected category counts as precedent at once. The first
+version kept vectors in ChromaDB and had to sync the two. Trade-off: the search
+compares every ticket until it needs an HNSW index, at tens of thousands of tickets.
 
 **Chains where possible, agents where necessary.** Phases 1–3 are deterministic
 chains (LCEL). Only Phase 4 introduces LangGraph, and even then routing is
@@ -89,7 +85,7 @@ nothing the AI writes is emailed until a signed-in agent sends it from the
 workspace. Escalated tickets get no draft unless an agent asks for one. Prevents the LLM from making
 unauthorized promises (refunds, commitments).
 
-**Email as a background task.** SMTP runs in a FastAPI `BackgroundTask` so a slow
+**Email as a background task.** Sending runs in a FastAPI `BackgroundTask` so a slow
 or failing mail server never blocks (or breaks) the customer's request.
 
 ---
@@ -100,8 +96,9 @@ or failing mail server never blocks (or breaks) the customer's request.
   LLM calls in the graph) and wall-clock latency. This makes cost per ticket
   and p95 latency measurable — and surfaced an architectural win (escalated
   tickets skip drafting → fewer tokens).
-- **Failure handling:** the workflow runner logs the full traceback on error and
-  re-raises; the API translates it into a clean `502` without leaking internals.
+- **Failure handling:** if the AI fails or is over its limit, the ticket is saved
+  with default values and marked "Needs sorting", so no customer message is lost.
+  If saving fails, the API logs the traceback and answers with a clean `502`.
 - **Evaluation:** a labeled golden set + harness reports accuracy, per-class
   precision/recall/F1, and a confusion matrix — so prompt/model changes are a
   measured regression test, not a guess.
@@ -111,15 +108,15 @@ or failing mail server never blocks (or breaks) the customer's request.
 
 ## 5. Scaling to ~10,000 tickets/min
 
-The current single-node design (SQLite + local Chroma + in-process model) is
-right for a demo. To scale:
+The current design (one process, with the embedding model inside it) is right for a
+small store. To scale:
 
 1. **Stateless API + horizontal scale.** Run many API replicas behind a load
    balancer. This requires moving state out of the process:
-   - **SQLite → Postgres** (one URL change via SQLAlchemy; add indexes on
-     `status`, `category`, `created_at`; connection pooling).
-   - **Local Chroma → managed vector DB** (pgvector / Pinecone / Qdrant) shared
-     across replicas.
+   - **Postgres** for tickets and vectors is in place; add an HNSW index and
+     connection pooling.
+   - **Rate limits and sign-in lockouts** are counted in memory; move them to a
+     shared store such as Redis.
 2. **Decouple with a queue.** Accept tickets to a queue (SQS/Kafka); workers run
    the triage graph. The API returns `202 Accepted` immediately; results are
    delivered via webhook/email. Smooths spikes and isolates LLM latency.

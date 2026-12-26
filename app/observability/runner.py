@@ -56,6 +56,7 @@ def run_triage(text: str, customer_email: str | None = None) -> dict:
             "category": state["triage"].category.value,
             "priority": state["triage"].priority.value,
             "escalated": state["escalation"].should_escalate,
+            "untriaged": state.get("untriaged", False),
             "latency_ms": round(elapsed_ms, 1),
             "total_tokens": total_tokens,
             "llm_calls_by_model": {k: v.get("total_tokens", 0) for k, v in usage.items()},

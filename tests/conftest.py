@@ -1,4 +1,8 @@
-"""Shared fixtures. No test calls an LLM, sends an email or uses the network."""
+"""Shared fixtures. No test calls an LLM, sends an email or uses the network.
+
+Tests run on a temporary SQLite file. To run them on Postgres, set TEST_DATABASE_URL
+to an EMPTY database that has pgvector available: they delete everything in it.
+"""
 import os
 import tempfile
 from pathlib import Path
@@ -9,10 +13,13 @@ _tmp = Path(tempfile.mkdtemp(prefix="triage-tests-"))
 os.environ.update(
     GROQ_API_KEY="test-key",
     GROQ_MODEL="openai/gpt-oss-120b",
-    DATABASE_URL=f"sqlite:///{_tmp / 'test.db'}",
-    CHROMA_DIR=str(_tmp / "chroma"),
+    DATABASE_URL=os.getenv("TEST_DATABASE_URL", f"sqlite:///{_tmp / 'test.db'}"),
     SMTP_PASSWORD="",
+    BREVO_API_KEY="",
     COOKIE_SECURE="false",
+    ALLOWED_ORIGINS="https://shop.test",
+    CLIENT_IP_HEADER="X-Test-Address",
+    FIRST_AGENT_EMAIL="",
     STORE_NAME="VampGen",
     KNOWLEDGE_FILE="data/knowledge/vampgen.md",
     STORE_PRODUCTS_URL="https://store.test/api/products",
@@ -24,7 +31,7 @@ from fastapi.testclient import TestClient
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.runnables import RunnableLambda
 
-from app import vector_store
+from app import precedent
 from app.schemas import (
     Category,
     DraftReply,
@@ -36,7 +43,7 @@ from app.schemas import (
     TicketTriage,
 )
 
-vector_store.get_embeddings = lambda: DeterministicFakeEmbedding(size=16)
+precedent.get_embeddings = lambda: DeterministicFakeEmbedding(size=384)
 
 from app import graph
 from app.api.main import app
@@ -99,7 +106,6 @@ def escalated(llm):
 def client():
     """A customer's browser: not signed in, with an empty database behind it."""
     Base.metadata.drop_all(engine)
-    vector_store.get_vector_store().reset_collection()
     auth_router._failures.clear()
     chat_limit.reset()
     ticket_limit.reset()

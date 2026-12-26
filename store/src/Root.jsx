@@ -1,6 +1,7 @@
-import { Routes, Route } from 'react-router-dom'
+import { Navigate, Routes, Route } from 'react-router-dom'
 import App from './App.jsx'
 import AgentArea from './AgentArea.jsx'
+import { WORKSPACE_ONLY } from './api.js'
 import Dashboard from './Dashboard.jsx'
 import Workspace from './Workspace.jsx'
 
@@ -8,7 +9,7 @@ import Workspace from './Workspace.jsx'
 export default function Root() {
   return (
     <Routes>
-      <Route path="/" element={<App />} />
+      <Route path="/" element={WORKSPACE_ONLY ? <Navigate to="/workspace" replace /> : <App />} />
       <Route path="/workspace" element={<AgentArea page={Workspace} />} />
       <Route path="/workspace/:ticketId" element={<AgentArea page={Workspace} />} />
       <Route path="/dashboard" element={<AgentArea page={Dashboard} />} />

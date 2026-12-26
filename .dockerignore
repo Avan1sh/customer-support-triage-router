@@ -16,6 +16,11 @@
 chroma_db/
 data/chroma/
 
+# The image builds these itself
+store/node_modules/
+store/dist/
+web/
+
 # Dev-only stuff not needed to run the service
 experiments/
 notebooks/

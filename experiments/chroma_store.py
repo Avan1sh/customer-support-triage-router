@@ -1,7 +1,8 @@
 """Vector store layer - persistent ChromaDB wired to our embedding model.
 
-This is the 'memory' of the system: past tickets live here as vectors so we
-can later retrieve the most semantically similar ones (the core of RAG).
+Past tickets live here as vectors, so the experiments can retrieve the most
+semantically similar ones (the core of RAG). The app itself keeps its vectors in
+the ticket database: see app/precedent.py.
 """
 import os
 from functools import lru_cache
@@ -35,18 +36,6 @@ def add_tickets(texts: list[str], metadatas: list[dict] | None = None) -> list[s
         for i, text in enumerate(texts)
     ]
     return store.add_documents(docs)  # embedding happens here, automatically
-
-
-def update_ticket_category(ticket_id: int, category: str) -> None:
-    """Correct a ticket's category, so future triage learns from the fix."""
-    store = get_vector_store()
-    found = store.get(where={"ticket_id": ticket_id})
-    docs = [
-        Document(page_content=text, metadata={**metadata, "category": category})
-        for text, metadata in zip(found["documents"], found["metadatas"])
-    ]
-    if docs:
-        store.update_documents(found["ids"], docs)
 
 
 def search_similar(query: str, k: int = 3) -> list[tuple[Document, float]]:

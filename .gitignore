@@ -23,6 +23,7 @@ data/chroma/
 # Node / frontend build
 node_modules/
 store/dist/
+/web/
 frontend/dist/
 
 # IDE / OS noise

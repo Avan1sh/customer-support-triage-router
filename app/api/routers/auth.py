@@ -6,6 +6,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 
 from app import auth
 from app.api.dependencies import SESSION_COOKIE, current_agent
+from app.api.rate_limit import visitor_address
 from app.api.schemas import AgentOut, LoginRequest
 from app.config import COOKIE_SECURE
 from app.db.models import Agent
@@ -20,7 +21,7 @@ _failures: dict[tuple[str, str], list[float]] = defaultdict(list)
 
 @router.post("/login", response_model=AgentOut)
 def login(req: LoginRequest, request: Request, response: Response) -> Agent:
-    key = (request.client.host if request.client else "", req.email.lower())
+    key = (visitor_address(request), req.email.lower())
     cutoff = time.monotonic() - _FAILURE_WINDOW_S
     recent = [failed_at for failed_at in _failures.pop(key, []) if failed_at > cutoff]
     if len(recent) >= _MAX_FAILURES:
