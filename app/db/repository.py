@@ -27,6 +27,8 @@ class TicketRepository:
         routed: RoutedTicket,
         escalation: EscalationDecision | None = None,
         customer_email: str | None = None,
+        chat_id: str | None = None,
+        conversation: list[dict] | None = None,
     ) -> Ticket:
         """Persist a triaged + routed ticket; return the saved row (with id)."""
         created_at = utcnow()
@@ -41,6 +43,8 @@ class TicketRepository:
             created_at=created_at,
             due_at=created_at + timedelta(hours=routed.sla_hours),
             customer_email=customer_email,
+            chat_id=chat_id,
+            conversation=conversation,
         )
         if escalation is not None:
             ticket.escalated = escalation.should_escalate
@@ -56,6 +60,10 @@ class TicketRepository:
     def get(self, ticket_id: int) -> Ticket | None:
         with SessionLocal() as session:
             return session.get(Ticket, ticket_id)  # primary-key lookup
+
+    def get_by_chat(self, chat_id: str) -> Ticket | None:
+        with SessionLocal() as session:
+            return session.scalar(select(Ticket).where(Ticket.chat_id == chat_id))
 
     def list_all(
         self,

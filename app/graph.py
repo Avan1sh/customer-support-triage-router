@@ -36,6 +36,8 @@ _log = get_logger()
 class TriageState(TypedDict, total=False):
     ticket: str                     # input
     customer_email: str | None      # input
+    chat_id: str | None             # input, if the ticket comes from the chatbot
+    conversation: list[dict] | None # input, same
     triage: TicketTriage            # set by triage_node
     escalation: EscalationDecision  # set by escalation_node
     routed: RoutedTicket            # set by route_node
@@ -64,8 +66,15 @@ def triage_node(state: TriageState) -> dict:
 
 
 def escalation_node(state: TriageState) -> dict:
+    # The chatbot writes tickets in neutral words, which hides anger and threats. So
+    # judge what the customer wrote as well.
+    said = [m["content"] for m in state.get("conversation") or [] if m["role"] == "user"]
     try:
-        return {"escalation": escalation_chain.invoke({"ticket": state["ticket"]})}
+        return {
+            "escalation": escalation_chain.invoke(
+                {"ticket": "\n".join([state["ticket"], *said])}
+            )
+        }
     except Exception:
         _log.error("escalation_unavailable", exc_info=True)
         return {
@@ -89,6 +98,8 @@ def persist_node(state: TriageState) -> dict:
         routed,
         escalation=state["escalation"],
         customer_email=state.get("customer_email"),
+        chat_id=state.get("chat_id"),
+        conversation=state.get("conversation"),
     )
     if state.get("untriaged"):  # its category is a guess, so no precedent
         return {"ticket_id": saved.id}

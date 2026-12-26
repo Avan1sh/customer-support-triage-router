@@ -5,6 +5,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+# Groq's limits are per model, so a second one for the chatbot adds room. Compare them
+# with scripts/run_chat_eval.py before you switch.
+GROQ_CHAT_MODEL = os.getenv("GROQ_CHAT_MODEL") or GROQ_MODEL
 
 # Websites whose pages may call this API from a browser, separated by commas.
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").replace(" ", "").split(",")

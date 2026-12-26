@@ -80,6 +80,15 @@ system debuggable and cheap versus an open-ended ReAct loop.
 mapping to a team + SLA is a lookup table — faster, cheaper, auditable. Knowing
 *not* to use the LLM here is deliberate.
 
+**The chatbot suggests, code decides.** On each message the AI returns its reply and
+the details it has understood, as typed fields. Code checks which are missing, drops an
+order number the customer never wrote, has the AI ask again if it stopped too early, and
+writes the ticket. Only the customer's confirmation saves it. The chat is stateless:
+the browser holds the conversation, so an abandoned chat leaves nothing behind.
+
+**One chat, one ticket.** The browser gives each chat a random id, and a unique index
+makes a double tap or a retry return the first ticket instead of creating another.
+
 **Human-in-the-loop for replies.** Drafts are suggestions for a human to review:
 nothing the AI writes is emailed until a signed-in agent sends it from the
 workspace. Escalated tickets get no draft unless an agent asks for one. Prevents the LLM from making

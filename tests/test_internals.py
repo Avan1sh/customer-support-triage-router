@@ -80,5 +80,5 @@ def test_database_from_the_first_release_is_upgraded(tmp_path, monkeypatch):
     assert ticket.due_at.isoformat() == "2026-06-01T12:00:00"
     assert ticket.escalated is True
     assert {i["name"] for i in inspect(engine).get_indexes("tickets")} == {
-        "ix_tickets_status", "ix_tickets_created_at",
+        "ix_tickets_status", "ix_tickets_created_at", "ix_tickets_chat_id",
     }

@@ -59,6 +59,10 @@ class Ticket(Base):
     due_at: Mapped[datetime | None] = mapped_column(DateTime)
     first_reply_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The browser makes up one id per chat. It is unique, so sending the same chat
+    # twice can't create two tickets.
+    chat_id: Mapped[str | None] = mapped_column(String(36), index=True, unique=True)
+    conversation: Mapped[list[dict] | None] = mapped_column(JSON)
 
     def __repr__(self) -> str:
         return f"<Ticket #{self.id} {self.category}/{self.priority} {self.status}>"

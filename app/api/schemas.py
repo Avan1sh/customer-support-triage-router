@@ -5,8 +5,10 @@ models) and app/db/models.py (the storage models). Why: the API contract
 should stay stable and minimal even when internals change. This boundary is
 the DTO (Data Transfer Object) pattern.
 """
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -18,7 +20,7 @@ from pydantic import (
 )
 
 from app.db.models import TicketStatus
-from app.schemas import Category, Priority
+from app.schemas import Category, ChatDetail, Priority
 
 # The DB stores UTC without an offset. Add it back, or browsers would read the
 # time as local and show SLA countdowns that are hours off.
@@ -28,11 +30,32 @@ UtcDatetime = Annotated[
 ]
 
 
+_LONG_NUMBER = re.compile(r"\b\d(?:[ -]?\d){12,18}\b")
+
+
+def _hide_card(match: re.Match) -> str:
+    """Blank out a number that passes the check every card number passes (Luhn)."""
+    digits = [int(c) for c in match[0] if c.isdigit()][::-1]
+    doubled = [sum(divmod(2 * d, 10)) for d in digits[1::2]]
+    is_card = (sum(digits[::2]) + sum(doubled)) % 10 == 0
+    return "[card number removed]" if is_card else match[0]
+
+
+# Customers sometimes write their card number. Neither the AI nor the database
+# should ever get it.
+CustomerText = Annotated[str, AfterValidator(lambda s: _LONG_NUMBER.sub(_hide_card, s))]
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: CustomerText = Field(min_length=1, max_length=4000)
+
+
 # --- POST /tickets (public) ----------------------------------------------
 class TicketRequest(BaseModel):
     """What a client POSTs to create/triage a ticket."""
 
-    text: str = Field(
+    text: CustomerText = Field(
         min_length=3,
         max_length=5000,  # input guardrail: reject absurd inputs BEFORE the LLM
         description="The raw customer-support ticket text.",
@@ -43,6 +66,16 @@ class TicketRequest(BaseModel):
         description="Customer email; if given, we send a confirmation there, "
         "and later the reply.",
         examples=["customer@example.com"],
+    )
+    chat_id: UUID | None = Field(
+        default=None,
+        description="A new random UUID for each chat. Sending it again returns the "
+        "ticket that the chat already has.",
+    )
+    messages: list[ChatMessage] = Field(
+        default=[],
+        max_length=60,
+        description="The chat that led to the ticket, for the agent to read.",
     )
 
 
@@ -64,11 +97,6 @@ class TicketResponse(BaseModel):
 
 
 # --- POST /chat (public) -------------------------------------------------
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4000)
-
-
 class ChatRequest(BaseModel):
     """The conversation so far, oldest first, ending with the customer."""
 
@@ -83,9 +111,18 @@ class ChatRequest(BaseModel):
         return self
 
 
+class TicketDraft(BaseModel):
+    """A ticket the chatbot wrote. It isn't saved until the customer sends it."""
+
+    text: str
+    email: str | None  # if the customer mentioned one
+
+
 class ChatResponse(BaseModel):
     reply: str
-    needs_human: bool
+    needs_human: bool  # true when there is a ticket; for chat windows that predate it
+    asking_for: ChatDetail | None
+    ticket: TicketDraft | None
 
 
 # --- Agent sign-in -------------------------------------------------------
@@ -147,6 +184,7 @@ class TicketDetail(TicketRecord):
     escalation_reasoning: str | None
     draft_subject: str | None
     draft_body: str | None
+    conversation: list[ChatMessage] | None
     events: list[TicketEventOut] = []
 
 
