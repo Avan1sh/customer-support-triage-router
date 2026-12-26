@@ -51,6 +51,8 @@ Salesforce Einstein.
 | Evaluation harness: golden set, accuracy, per-class P/R/F1, confusion matrix | ✅ |
 | Dockerized: one-command `docker compose up`, persistent volume, healthcheck | ✅ |
 | E-commerce storefront (React + Vite + Tailwind) with "Raise a query" | ✅ |
+| Store chatbot: answers from help text + live products, hands over to a ticket | ✅ |
+| Rate limits on the public endpoints | ✅ |
 | Email the customer: confirmation, then the agent-approved reply (Gmail SMTP) | ✅ |
 
 ---
@@ -107,6 +109,8 @@ token-cost logging.
 app/
 ├── config.py        # env loading + key check (once)
 ├── llm.py           # model factory — the only place that builds the LLM client
+├── chat.py          # customer chatbot
+├── knowledge.py     # what the chatbot knows: help text + live products
 ├── auth.py          # agent accounts + sign-in sessions
 ├── schemas.py       # Pydantic contracts: Category, Priority, TicketTriage, RoutedTicket
 ├── triage.py        # triage_chain: prompt | structured model (few-shot)
@@ -199,6 +203,7 @@ python -m uvicorn app.api.main:app
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/tickets` | Triage, route and save a ticket |
+| `POST` | `/chat` | Chatbot reply to a conversation; says if a person is needed |
 | `GET` | `/health` | Liveness probe |
 | `POST` | `/auth/login`, `/auth/logout` | Agent sign-in and sign-out |
 | `GET` | `/tickets` 🔒 | List tickets (`?status=&priority=&team=&search=&limit=&offset=`) |
@@ -243,6 +248,21 @@ so submitting a query triages it live, shows the result, and emails the customer
 > On Windows, if the project folder contains spaces or `&`, `npm run dev` can
 > break — run `node node_modules/vite/bin/vite.js` instead, or use a hyphenated
 > folder name (as a cloned GitHub repo would have).
+
+### Chatbot
+
+`POST /chat` takes the conversation so far and returns the reply:
+
+```bash
+curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+  -d '{"messages": [{"role": "user", "content": "Can I return a dress?"}]}'
+# {"reply": "...", "needs_human": false}
+```
+
+It answers from `data/knowledge/vampgen.md` and the products at `STORE_PRODUCTS_URL`.
+**The help text is a copy of VampGen's help pages, so change both together.** The bot
+can't see orders or accounts. When `needs_human` is true, the store collects an email
+and sends it to `POST /tickets`.
 
 ### Agent workspace
 

@@ -8,7 +8,14 @@ the DTO (Data Transfer Object) pattern.
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    model_validator,
+)
 
 from app.db.models import TicketStatus
 from app.schemas import Category, Priority
@@ -54,6 +61,31 @@ class TicketResponse(BaseModel):
     sla_hours: int
     escalated: bool
     email_queued: bool = False  # True only if a real email will actually be sent
+
+
+# --- POST /chat (public) -------------------------------------------------
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ChatRequest(BaseModel):
+    """The conversation so far, oldest first, ending with the customer."""
+
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def check_customer_messages(self) -> "ChatRequest":
+        if self.messages[-1].role != "user":
+            raise ValueError("The last message must be from the user.")
+        if any(m.role == "user" and len(m.content) > 1000 for m in self.messages):
+            raise ValueError("Keep each message to 1000 characters.")
+        return self
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    needs_human: bool
 
 
 # --- Agent sign-in -------------------------------------------------------

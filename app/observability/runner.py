@@ -12,11 +12,12 @@ import time
 
 from langchain_core.callbacks import get_usage_metadata_callback
 
+from app.chat import answer
 from app.db.repository import TicketRepository
 from app.draft import draft_chain
 from app.graph import triage_graph
 from app.observability.logger import get_logger
-from app.schemas import DraftReply
+from app.schemas import ChatReply, DraftReply
 
 _log = get_logger()
 
@@ -109,3 +110,26 @@ def run_draft_in_background(ticket_id: int) -> None:
         _log.error(
             "draft_failed", extra={"fields": {"ticket_id": ticket_id}}, exc_info=True
         )
+
+
+def run_chat(conversation: list[tuple[str, str]]) -> ChatReply:
+    """Answer a chat message. The log has the cost, not what the customer wrote."""
+    start = time.perf_counter()
+    try:
+        with get_usage_metadata_callback() as cb:
+            reply = answer(conversation)
+    except Exception:
+        _log.error("chat_failed", exc_info=True)
+        raise
+    _log.info(
+        "chat_completed",
+        extra={"fields": {
+            "messages": len(conversation),
+            "needs_human": reply.needs_human,
+            "latency_ms": round((time.perf_counter() - start) * 1000, 1),
+            "total_tokens": sum(
+                m.get("total_tokens", 0) for m in cb.usage_metadata.values()
+            ),
+        }},
+    )
+    return reply

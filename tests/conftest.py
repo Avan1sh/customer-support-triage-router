@@ -13,6 +13,9 @@ os.environ.update(
     CHROMA_DIR=str(_tmp / "chroma"),
     SMTP_PASSWORD="",
     COOKIE_SECURE="false",
+    STORE_NAME="VampGen",
+    KNOWLEDGE_FILE="data/knowledge/vampgen.md",
+    STORE_PRODUCTS_URL="https://store.test/api/products",
     LANGSMITH_TRACING="false",
 )
 
@@ -37,6 +40,7 @@ vector_store.get_embeddings = lambda: DeterministicFakeEmbedding(size=16)
 
 from app import graph
 from app.api.main import app
+from app.api.rate_limit import chat_limit, ticket_limit
 from app.api.routers import auth as auth_router
 from app.auth import save_agent
 from app.db.models import Base
@@ -97,6 +101,8 @@ def client():
     Base.metadata.drop_all(engine)
     vector_store.get_vector_store().reset_collection()
     auth_router._failures.clear()
+    chat_limit.reset()
+    ticket_limit.reset()
     with TestClient(app) as c:
         yield c
 

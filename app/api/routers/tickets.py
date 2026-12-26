@@ -6,6 +6,7 @@ app with app.include_router(). It keeps main.py thin and features cohesive.
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from app.api.dependencies import current_agent, get_ticket_repository
+from app.api.rate_limit import ticket_limit
 from app.api.schemas import (
     ReplyRequest,
     ReplyResponse,
@@ -54,7 +55,7 @@ def _get_or_404(ticket_id: int, repo: TicketRepository) -> Ticket:
     return ticket
 
 
-@router.post("", response_model=TicketResponse)
+@router.post("", response_model=TicketResponse, dependencies=[Depends(ticket_limit)])
 def create_ticket(req: TicketRequest, background_tasks: BackgroundTasks) -> TicketResponse:
     """Triage, route and save a ticket, then confirm it to the customer.
 

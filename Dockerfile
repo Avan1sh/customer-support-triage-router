@@ -30,6 +30,7 @@ RUN python -c "from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2; 
 # 4) Now copy the app code (changes here don't bust the cached layers above).
 COPY app/ ./app/
 COPY scripts/ ./scripts/
+COPY data/knowledge/ ./data/knowledge/
 
 EXPOSE 8000
 
