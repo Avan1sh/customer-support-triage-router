@@ -1,98 +1,208 @@
-"""Ticket endpoints: create (POST) and read (GET list / GET by id).
+"""Ticket endpoints: customers create, signed-in agents read and work them.
 
 An APIRouter is a mini-app: a group of related routes you mount onto the main
 app with app.include_router(). It keeps main.py thin and features cohesive.
 """
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
-from app.observability.runner import run_triage
-from app.notifications.email import send_ticket_email, is_email_configured
-from app.db.repository import TicketRepository
-from app.api.dependencies import get_ticket_repository
+from app.api.dependencies import current_agent, get_ticket_repository
+from app.api.rate_limit import ticket_limit
 from app.api.schemas import (
+    ReplyRequest,
+    ReplyResponse,
+    TicketDetail,
+    TicketEventOut,
+    TicketRecord,
     TicketRequest,
     TicketResponse,
-    TicketRecord,
-    DraftReplyOut,
+    TicketUpdate,
 )
+from app.auth import list_agents
+from app.db.models import Agent, Ticket, TicketStatus
+from app.db.repository import TicketRepository
+from app.notifications.email import (
+    is_email_configured,
+    send_reply_email,
+    send_ticket_email,
+)
+from app.observability.logger import get_logger
+from app.observability.runner import run_draft, run_draft_in_background, run_triage
+from app.routing import ALL_TEAMS
+from app.schemas import Priority
+from app.vector_store import update_ticket_category
+
+_log = get_logger()
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
 
-def _state_to_response(state: dict) -> TicketResponse:
-    """Map the LangGraph state (internal models) -> the API response (DTO)."""
-    triage = state["triage"]
-    esc = state["escalation"]
-    routed = state["routed"]
-    draft = state.get("draft_reply")  # absent on the escalated path
-    return TicketResponse(
-        ticket_id=state["ticket_id"],
-        category=triage.category.value,
-        priority=triage.priority.value,
-        summary=triage.summary,
-        reasoning=triage.reasoning,
-        assigned_team=routed.assigned_team,
-        sla_hours=routed.sla_hours,
-        escalated=esc.should_escalate,
-        escalation_severity=esc.severity.value,
-        escalation_signals=[s.value for s in esc.signals],
-        draft_reply=(
-            DraftReplyOut(subject=draft.subject, body=draft.body, tone=draft.tone.value)
-            if draft is not None
-            else None
-        ),
+def _detail(ticket: Ticket, repo: TicketRepository) -> TicketDetail:
+    detail = TicketDetail.model_validate(
+        {
+            field: getattr(ticket, field)
+            for field in TicketDetail.model_fields
+            if field != "events"
+        }
     )
+    detail.events = [TicketEventOut.model_validate(e) for e in repo.events(ticket.id)]
+    return detail
 
 
-@router.post("", response_model=TicketResponse)
+def _get_or_404(ticket_id: int, repo: TicketRepository) -> Ticket:
+    ticket = repo.get(ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
+    return ticket
+
+
+@router.post("", response_model=TicketResponse, dependencies=[Depends(ticket_limit)])
 def create_ticket(req: TicketRequest, background_tasks: BackgroundTasks) -> TicketResponse:
-    """Triage, route, escalate, (if appropriate) draft a reply, and email the customer."""
+    """Triage, route and save a ticket, then confirm it to the customer.
+
+    The confirmation email and the draft reply run IN THE BACKGROUND, so the
+    customer doesn't wait on SMTP or on an LLM call only agents need.
+    """
     try:
         # run_triage() logs latency/tokens on success and the full exception on
         # failure, so here we only need to translate failure into a clean 502.
-        state = run_triage(req.text)
+        state = run_triage(req.text, customer_email=req.email)
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail="Triage failed; please retry."
         ) from exc
 
-    resp = _state_to_response(state)
-    # Only claim "emailed" if we can actually send (real SMTP configured).
-    resp.email_queued = bool(req.email) and is_email_configured()
-
-    # If the customer left an email, notify them IN THE BACKGROUND so the HTTP
-    # response returns immediately instead of waiting on the SMTP round-trip.
+    routed = state["routed"]
+    escalated = state["escalation"].should_escalate
     if req.email:
         background_tasks.add_task(
             send_ticket_email,
             to=req.email,
-            ticket_id=resp.ticket_id,
-            category=resp.category,
-            priority=resp.priority,
-            escalated=resp.escalated,
-            draft_subject=(resp.draft_reply.subject if resp.draft_reply else None),
-            draft_body=(resp.draft_reply.body if resp.draft_reply else None),
+            ticket_id=state["ticket_id"],
+            escalated=escalated,
         )
-    return resp
+    if not escalated:  # humans write to escalated customers personally
+        background_tasks.add_task(run_draft_in_background, state["ticket_id"])
+
+    return TicketResponse(
+        ticket_id=state["ticket_id"],
+        category=routed.category.value,
+        priority=routed.priority.value,
+        summary=routed.summary,
+        assigned_team=routed.assigned_team,
+        sla_hours=routed.sla_hours,
+        escalated=escalated,
+        # Only claim "emailed" if we can actually send (real SMTP configured).
+        email_queued=bool(req.email) and is_email_configured(),
+    )
 
 
 @router.get("", response_model=list[TicketRecord])
 def list_tickets(
     limit: int = Query(50, ge=1, le=200, description="Max rows to return."),
     offset: int = Query(0, ge=0, description="Rows to skip (pagination)."),
+    status: TicketStatus | None = None,
+    priority: Priority | None = None,
+    team: str | None = None,
+    search: str | None = Query(None, max_length=200),
     repo: TicketRepository = Depends(get_ticket_repository),
-) -> list[TicketRecord]:
+    _: Agent = Depends(current_agent),
+) -> list[Ticket]:
     """List tickets, most recent first. Paginated via limit/offset."""
-    return repo.list_all(limit=limit, offset=offset)
+    return repo.list_all(
+        limit=limit,
+        offset=offset,
+        status=status.value if status else None,
+        priority=priority.value if priority else None,
+        team=team,
+        search=search,
+    )
 
 
-@router.get("/{ticket_id}", response_model=TicketRecord)
+@router.get("/teams", response_model=list[str])
+def list_teams(_: Agent = Depends(current_agent)) -> list[str]:
+    """Every team a ticket can be reassigned to."""
+    return ALL_TEAMS
+
+
+@router.get("/{ticket_id}", response_model=TicketDetail)
 def get_ticket(
     ticket_id: int,
     repo: TicketRepository = Depends(get_ticket_repository),
-) -> TicketRecord:
-    """Fetch one ticket by id, or 404 if it doesn't exist."""
-    ticket = repo.get(ticket_id)
-    if ticket is None:
-        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
-    return ticket
+    _: Agent = Depends(current_agent),
+) -> TicketDetail:
+    """Fetch one ticket with its draft and history, or 404 if it doesn't exist."""
+    return _detail(_get_or_404(ticket_id, repo), repo)
+
+
+@router.patch("/{ticket_id}", response_model=TicketDetail)
+def update_ticket(
+    ticket_id: int,
+    req: TicketUpdate,
+    repo: TicketRepository = Depends(get_ticket_repository),
+    agent: Agent = Depends(current_agent),
+) -> TicketDetail:
+    """Change status, team or assignee, or correct the AI's category or priority."""
+    changes = req.model_dump(exclude_unset=True, mode="json")
+    if "assigned_team" in changes and changes["assigned_team"] not in ALL_TEAMS:
+        raise HTTPException(status_code=422, detail="Unknown team.")
+    if changes.get("assignee"):
+        changes["assignee"] = changes["assignee"].lower()
+        if changes["assignee"] not in {a.email for a in list_agents()}:
+            raise HTTPException(status_code=422, detail="Unknown agent.")
+
+    before = _get_or_404(ticket_id, repo)
+    ticket = repo.update(ticket_id, changes, actor=agent.email)
+    if ticket.category != before.category:
+        try:
+            update_ticket_category(ticket_id, ticket.category)
+        except Exception:  # the correction is saved; only the precedent is stale
+            _log.error(
+                "reindex_failed",
+                extra={"fields": {"ticket_id": ticket_id}},
+                exc_info=True,
+            )
+    return _detail(ticket, repo)
+
+
+@router.post("/{ticket_id}/draft", response_model=TicketDetail)
+def create_draft(
+    ticket_id: int,
+    repo: TicketRepository = Depends(get_ticket_repository),
+    _: Agent = Depends(current_agent),
+) -> TicketDetail:
+    """Write a new AI draft, replacing the saved one. Nothing is sent."""
+    _get_or_404(ticket_id, repo)
+    try:
+        run_draft(ticket_id)
+    except Exception as exc:
+        _log.error(
+            "draft_failed", extra={"fields": {"ticket_id": ticket_id}}, exc_info=True
+        )
+        raise HTTPException(
+            status_code=502, detail="Drafting failed; please retry."
+        ) from exc
+    return _detail(_get_or_404(ticket_id, repo), repo)
+
+
+@router.post("/{ticket_id}/reply", response_model=ReplyResponse)
+def send_reply(
+    ticket_id: int,
+    req: ReplyRequest,
+    repo: TicketRepository = Depends(get_ticket_repository),
+    agent: Agent = Depends(current_agent),
+) -> ReplyResponse:
+    """Email the customer a reply the agent has approved.
+
+    This waits for the mail server, so the agent learns if it didn't go out.
+    """
+    ticket = _get_or_404(ticket_id, repo)
+    if ticket.customer_email:
+        delivery = send_reply_email(
+            ticket.customer_email, ticket_id, req.subject, req.body
+        ).value
+    else:
+        delivery = "no_email"
+    repo.add_reply(ticket_id, agent.email, req.subject, req.body, delivery)
+    return ReplyResponse(
+        delivery=delivery, ticket=_detail(_get_or_404(ticket_id, repo), repo)
+    )

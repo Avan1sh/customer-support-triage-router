@@ -23,4 +23,5 @@ tests/
 .git/
 .gitignore
 *.md
+!data/knowledge/*.md
 requirements.lock.txt

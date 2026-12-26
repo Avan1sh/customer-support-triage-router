@@ -8,32 +8,29 @@ FROM python:3.13-slim
 # PYTHONPATH: so 'import app...' works without juggling env vars at runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app \
-    HF_HUB_DISABLE_SYMLINKS_WARNING=1
+    PYTHONPATH=/app
 
 WORKDIR /app
 
-# 1) Install CPU-only PyTorch FIRST, from PyTorch's CPU wheel index.
-#    The default torch pulls multi-GB CUDA libs we don't need for inference;
-#    the CPU build keeps the image far smaller.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-
-# 2) Copy ONLY requirements first, then install. This is Docker LAYER CACHING:
+# 1) Copy ONLY requirements first, then install. This is Docker LAYER CACHING:
 #    as long as requirements.txt is unchanged, this expensive layer is reused
 #    even when you edit application code -> rebuilds become seconds, not minutes.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 3) Bake the embedding model into the image so the container never downloads
-#    it at runtime (works offline; fast first request).
-RUN python -c "from langchain_huggingface import HuggingFaceEmbeddings; HuggingFaceEmbeddings(model_name='sentence-transformers/all-MiniLM-L6-v2')"
-
-# 4) Now copy the app code (changes here don't bust the dependency cache above).
-COPY app/ ./app/
-
-# 5) Run as a NON-ROOT user - if the app is compromised, the attacker isn't root.
+# 2) Run as a NON-ROOT user - if the app is compromised, the attacker isn't root.
 RUN useradd --create-home appuser && mkdir -p /app/store && chown -R appuser /app
 USER appuser
+
+# 3) Bake the embedding model into the image so the container never downloads
+#    it at runtime (works offline; fast first request). It is cached in the
+#    user's home folder, so this has to run as the user that serves the app.
+RUN python -c "from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2; ONNXMiniLM_L6_V2()(['warm up'])"
+
+# 4) Now copy the app code (changes here don't bust the cached layers above).
+COPY app/ ./app/
+COPY scripts/ ./scripts/
+COPY data/knowledge/ ./data/knowledge/
 
 EXPOSE 8000
 

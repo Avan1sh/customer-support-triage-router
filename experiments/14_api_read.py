@@ -5,7 +5,12 @@ Run from PROJECT ROOT:
 """
 import json
 from fastapi.testclient import TestClient
+from app.api.dependencies import current_agent
 from app.api.main import app
+from app.db.models import Agent
+
+# These endpoints need a signed-in agent; stand in for one here.
+app.dependency_overrides[current_agent] = lambda: Agent(email="demo@example.com", name="Demo")
 
 with TestClient(app) as client:
     # Seed a couple of fresh tickets so the read endpoints have data.

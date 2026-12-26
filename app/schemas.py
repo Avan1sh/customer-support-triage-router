@@ -71,6 +71,16 @@ class EscalationDecision(BaseModel):
     reasoning: str = Field(description="One-sentence justification.")
 
 
+# --- Chatbot --------------------------------------------------------------
+class ChatReply(BaseModel):
+    """The chatbot's answer to a customer."""
+
+    reply: str = Field(description="The message to show the customer, in plain text.")
+    needs_human: bool = Field(
+        description="True if a support agent should take over this conversation."
+    )
+
+
 # --- Draft reply (Phase 4 Module 3) --------------------------------------
 class ReplyTone(str, Enum):
     APOLOGETIC = "Apologetic"

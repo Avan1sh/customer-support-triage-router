@@ -1,6 +1,6 @@
 """The triage pipeline: ticket text -> validated TicketTriage object."""
 from langchain_core.prompts import ChatPromptTemplate
-from app.llm import get_model
+from app.llm import structured_model
 from app.schemas import TicketTriage
 
 # A few labeled examples that teach the model our TRICKY distinctions.
@@ -26,7 +26,7 @@ _PROMPT = ChatPromptTemplate.from_messages(
 )
 
 # Compose once: prompt -> structured model. The "|" is LCEL.
-triage_chain = _PROMPT | get_model().with_structured_output(TicketTriage)
+triage_chain = _PROMPT | structured_model(TicketTriage)
 
 
 def triage_ticket(ticket: str) -> TicketTriage:

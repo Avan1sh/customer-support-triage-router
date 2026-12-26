@@ -37,6 +37,18 @@ def add_tickets(texts: list[str], metadatas: list[dict] | None = None) -> list[s
     return store.add_documents(docs)  # embedding happens here, automatically
 
 
+def update_ticket_category(ticket_id: int, category: str) -> None:
+    """Correct a ticket's category, so future triage learns from the fix."""
+    store = get_vector_store()
+    found = store.get(where={"ticket_id": ticket_id})
+    docs = [
+        Document(page_content=text, metadata={**metadata, "category": category})
+        for text, metadata in zip(found["documents"], found["metadatas"])
+    ]
+    if docs:
+        store.update_documents(found["ids"], docs)
+
+
 def search_similar(query: str, k: int = 3) -> list[tuple[Document, float]]:
     """Return the k most similar past tickets, each with its distance score.
 

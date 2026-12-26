@@ -23,7 +23,7 @@ if not os.getenv("GROQ_API_KEY"):
     )
 
 # 3) Read config from the environment. Secrets are NEVER hardcoded in source.
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 # 4) Build the model client.
 #    - temperature=0  -> as deterministic as possible (we want consistent triage)

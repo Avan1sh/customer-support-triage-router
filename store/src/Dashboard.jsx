@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import AgentHeader from './AgentHeader.jsx'
+import { api } from './api.js'
 
 const BAR_COLORS = {
   Critical: 'bg-red-500',
@@ -52,7 +53,7 @@ function BarChart({ title, data }) {
   )
 }
 
-export default function Dashboard() {
+export default function Dashboard({ agent, onSignOut }) {
   const [analytics, setAnalytics] = useState(null)
   const [tickets, setTickets] = useState([])
   const [error, setError] = useState('')
@@ -61,15 +62,16 @@ export default function Dashboard() {
   async function load() {
     try {
       const [a, t] = await Promise.all([
-        fetch('/api/analytics').then((r) => r.json()),
-        fetch('/api/tickets?limit=25').then((r) => r.json()),
+        api('/analytics'),
+        api('/tickets?limit=25'),
       ])
       setAnalytics(a)
       setTickets(t)
       setError('')
       setUpdated(new Date())
-    } catch {
-      setError('Could not reach the API. Is it running?')
+    } catch (err) {
+      if (err.status === 401) onSignOut()
+      else setError(err.message)
     }
   }
 
@@ -79,33 +81,13 @@ export default function Dashboard() {
     return () => clearInterval(id)
   }, [])
 
-  const escalated = analytics
-    ? Object.entries(analytics.by_team)
-        .filter(([k]) => k.includes('Escalation'))
-        .reduce((s, [, v]) => s + v, 0)
-    : 0
-
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900">
-      <header className="sticky top-0 z-10 bg-white border-b border-gray-200">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">📊</span>
-            <span className="text-xl font-semibold">Support Ops Dashboard</span>
-          </div>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-gray-400 hidden sm:inline">
-              {updated ? `Updated ${updated.toLocaleTimeString()}` : 'Loading…'}
-            </span>
-            <button onClick={load} className="rounded-lg border border-gray-300 px-3 py-1.5 hover:bg-gray-50">
-              Refresh
-            </button>
-            <Link to="/" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-white hover:bg-indigo-700">
-              ← Store
-            </Link>
-          </div>
-        </div>
-      </header>
+      <AgentHeader agent={agent} onSignOut={onSignOut}>
+        <span className="text-gray-400 hidden sm:inline">
+          {updated ? `Updated ${updated.toLocaleTimeString()}` : 'Loading…'}
+        </span>
+      </AgentHeader>
 
       <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
         {error && <div className="rounded-lg bg-red-50 text-red-700 p-3 text-sm">{error}</div>}
@@ -113,7 +95,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Kpi label="Total tickets" value={analytics?.total ?? '—'} />
           <Kpi label="Critical" value={analytics?.by_priority?.Critical ?? 0} accent="text-red-600" />
-          <Kpi label="Escalated" value={escalated} accent="text-orange-600" />
+          <Kpi label="Escalated" value={analytics?.escalated ?? 0} accent="text-orange-600" />
           <Kpi label="Open" value={analytics?.by_status?.Open ?? 0} accent="text-blue-600" />
         </div>
 

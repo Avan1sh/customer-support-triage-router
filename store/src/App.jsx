@@ -66,7 +66,7 @@ export default function App() {
           <nav className="flex items-center gap-6 text-sm text-gray-600">
             <a className="hover:text-gray-900 hidden sm:inline" href="#">Shop</a>
             <a className="hover:text-gray-900 hidden sm:inline" href="#">Deals</a>
-            <Link to="/dashboard" className="hover:text-gray-900 hidden sm:inline">Dashboard</Link>
+            <Link to="/workspace" className="hover:text-gray-900 hidden sm:inline">Agent sign-in</Link>
             <button
               onClick={() => setOpen(true)}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-white font-medium hover:bg-indigo-700"
@@ -182,13 +182,9 @@ export default function App() {
                   <div className="rounded-lg bg-orange-50 text-orange-800 p-3 text-sm">
                     🚨 Your query was escalated — a senior specialist will reach out personally.
                   </div>
-                ) : result.draft_reply ? (
-                  <div className="rounded-lg border border-gray-200 p-3">
-                    <div className="text-xs text-gray-500 mb-1">Our response</div>
-                    <div className="font-medium text-sm mb-1">{result.draft_reply.subject}</div>
-                    <p className="text-sm text-gray-700 whitespace-pre-line">{result.draft_reply.body}</p>
-                  </div>
-                ) : null}
+                ) : (
+                  <p className="text-sm text-gray-700">A member of our team will reply to you by email.</p>
+                )}
                 <button
                   onClick={closeModal}
                   className="w-full rounded-lg border border-gray-300 py-2 text-sm font-medium hover:bg-gray-50"

@@ -7,6 +7,7 @@ Three tickets. Two should be drafted; one (escalated) should be SKIPPED.
 """
 from app.db.session import init_db
 from app.graph import triage_graph
+from app.observability.runner import run_draft
 
 init_db()
 
@@ -27,8 +28,8 @@ for t in TICKETS:
     print(f"  routed   : {s['routed'].assigned_team} (SLA {s['routed'].sla_hours}h)")
     print(f"  saved    : #{s['ticket_id']}")
 
-    if "draft_reply" in s:
-        d = s["draft_reply"]
+    if not s["escalation"].should_escalate:
+        d = run_draft(s["ticket_id"])
         print(f"\n  DRAFT REPLY  (tone: {d.tone.value})")
         print(f"  Subject: {d.subject}")
         print( "  Body:")

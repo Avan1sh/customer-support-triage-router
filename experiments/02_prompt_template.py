@@ -13,7 +13,7 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 
 load_dotenv()
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 model = ChatGroq(model=GROQ_MODEL, temperature=0)
 
 # 1) Define the prompt ONCE, as a reusable template.
