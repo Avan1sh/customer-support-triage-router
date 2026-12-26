@@ -54,6 +54,7 @@ Body measurements in inches, not garment measurements.
 - Velvet and silk: dry clean only, never tumble dry.
 - Leather: wipe with a damp cloth and condition twice a year.
 - Everything else: cold gentle wash, hang to dry away from direct sun.
+- If a product's own details give care instructions, follow those instead.
 
 ## Restocks
 Core pieces such as the Midnight Velvet Coat are restocked regularly. Seasonal and
