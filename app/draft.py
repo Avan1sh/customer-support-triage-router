@@ -7,12 +7,11 @@ text benefits from a bit of variety; triage benefits from determinism.
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
-from app.llm import get_model
+from app.llm import structured_model
 from app.schemas import DraftReply
 from app.vector_store import get_vector_store
 
 _K = 3
-_retriever = get_vector_store().as_retriever(search_kwargs={"k": _K})
 
 
 def _format_precedent(docs) -> str:
@@ -24,8 +23,14 @@ def _format_precedent(docs) -> str:
 
 
 def _build_inputs(inputs: dict) -> dict:
-    """Take {ticket, category, priority, summary} -> add 'precedent' from RAG."""
-    docs = _retriever.invoke(inputs["ticket"])
+    """Take {ticket_id, ticket, category, priority, summary} -> add 'precedent'.
+
+    The ticket is already indexed by now, so exclude it: otherwise it is always
+    its own closest match and takes a slot from real precedent.
+    """
+    docs = get_vector_store().similarity_search(
+        inputs["ticket"], k=_K, filter={"ticket_id": {"$ne": inputs["ticket_id"]}}
+    )
     return {**inputs, "precedent": _format_precedent(docs)}
 
 
@@ -55,5 +60,5 @@ _PROMPT = ChatPromptTemplate.from_messages(
 draft_chain = (
     RunnableLambda(_build_inputs)
     | _PROMPT
-    | get_model(temperature=0.3).with_structured_output(DraftReply)
+    | structured_model(DraftReply, temperature=0.3)
 )

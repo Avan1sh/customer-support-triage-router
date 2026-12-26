@@ -6,7 +6,7 @@ built with LangChain on top of Groq-hosted LLMs.
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![LangChain](https://img.shields.io/badge/LangChain-LCEL-green)
-![LLM](https://img.shields.io/badge/LLM-Groq%20(Llama%203.3)-orange)
+![LLM](https://img.shields.io/badge/LLM-Groq%20(GPT--OSS%20120B)-orange)
 ![Status](https://img.shields.io/badge/status-in%20development-yellow)
 
 ---
@@ -33,7 +33,7 @@ Salesforce Einstein.
 | Single LCEL pipeline (`prompt | model | route`) | ✅ |
 | Concurrent processing via `.batch()` | ✅ |
 | Few-shot prompting for edge-case accuracy | ✅ |
-| Embeddings + semantic similarity (sentence-transformers) | ✅ |
+| Embeddings + semantic similarity (MiniLM on ONNX Runtime) | ✅ |
 | Vector store of past tickets (ChromaDB, persistent) | ✅ |
 | Ticket history & persistence (SQLite + SQLAlchemy) | ✅ |
 | RAG-augmented triage (retrieve precedent → ground the decision) | ✅ |
@@ -41,7 +41,9 @@ Salesforce Einstein.
 | LangGraph stateful workflow (nodes + edges + state) | ✅ |
 | Escalation detector + conditional branch (senior queue, tighter SLA) | ✅ |
 | Response-drafting agent (RAG + generative, with human-review skip) | ✅ |
-| FastAPI service: POST /tickets, GET /tickets, GET /tickets/{id} | ✅ |
+| Agent workspace: sign-in, reviewed replies, status, reassignment, SLA countdowns, history | ✅ |
+| Agent corrections feed back into the precedent used for triage | ✅ |
+| FastAPI service for tickets, replies and analytics | ✅ |
 | Analytics endpoint (SQL GROUP BY: by priority/category/status/team) | ✅ |
 | Routers + dependency injection + input guardrails + auto OpenAPI docs | ✅ |
 | Observability: structured JSON logs, request middleware, LangSmith-ready | ✅ |
@@ -49,7 +51,7 @@ Salesforce Einstein.
 | Evaluation harness: golden set, accuracy, per-class P/R/F1, confusion matrix | ✅ |
 | Dockerized: one-command `docker compose up`, persistent volume, healthcheck | ✅ |
 | E-commerce storefront (React + Vite + Tailwind) with "Raise a query" | ✅ |
-| Email the customer: query-registered confirmation + AI reply (Gmail SMTP) | ✅ |
+| Email the customer: confirmation, then the agent-approved reply (Gmail SMTP) | ✅ |
 
 ---
 
@@ -59,47 +61,23 @@ Salesforce Einstein.
 flowchart TD
     UI["Storefront (React + Vite)"] -->|POST /tickets| API["FastAPI service"]
     API --> T["triage (RAG)"]
+    API --> E["escalation check"]
     T <-->|retrieve precedent| V[("ChromaDB vector index")]
-    T --> E{"escalate?"}
-    E -->|yes| H["senior queue + tighter SLA"]
-    E -->|no| R["route to team + SLA"]
-    H --> P["persist"]
-    R --> P
+    T --> R["route to team + SLA<br/>(senior queue if escalated)"]
+    E --> R
+    R --> P["persist"]
     P --> DB[("SQLite system of record")]
-    P -->|re-index| V
-    P --> DR{"draft reply?"}
-    DR -->|normal| D["AI draft reply"]
-    DR -->|escalated| Z["human handles it"]
-    API -->|background task| MAIL["Email customer (SMTP)"]
-    DB --> AN["GET /analytics"]
+    P -->|index| V
+    P -->|background| D["AI draft reply<br/>(skipped if escalated)"]
+    P -->|background| ACK["Email: query registered"]
+    D --> DB
+    DB <--> W["Agent workspace (sign-in)"]
+    W -->|agent approves| MAIL["Email: reply"]
+    W -->|corrected category| V
 ```
 
-<details>
-<summary>Text version of the triage flow</summary>
-
-```
-                         new ticket text
-                              │
-                              ▼
-              ┌──────────────────────────────────┐
-              │ RETRIEVE similar past tickets      │◀── ChromaDB (vector index)
-              │ (semantic search, top-k)           │
-              └──────────────┬─────────────────────┘
-                             ▼  precedent as context
-   ChatPromptTemplate ──▶ ChatGroq.with_structured_output(TicketTriage)
-                             │   (RAG: classify + prioritize + summarize)
-                             ▼
-                       TicketTriage ──▶ route() ──▶ RoutedTicket
-                             (pure Python: team + SLA, no LLM)
-                                          │
-                          ┌───────────────┴───────────────┐
-                          ▼                               ▼
-                  SQLite (full record)            ChromaDB (re-indexed
-                  = system of record               as precedent for
-                                                   future tickets)
-```
-
-</details>
+Triage and the escalation check run in parallel. The customer gets their
+confirmation as soon as the ticket is saved; drafting happens afterwards.
 
 The LangGraph workflow in `app/graph.py` orchestrates the flow; the API invokes
 it via `app/observability/runner.py::run_triage()`, which adds latency and
@@ -111,9 +89,9 @@ token-cost logging.
 
 - **Python 3.13**
 - **LangChain** (LCEL) + **langchain-groq**
-- **Groq** (Llama 3.3 70B) — fast, free-tier LLM inference
+- **Groq** (GPT-OSS 120B) — fast, free-tier LLM inference with enforced JSON schemas
 - **Pydantic v2** — typed schemas & validation
-- **sentence-transformers** (`all-MiniLM-L6-v2`) — local embeddings
+- **ONNX Runtime** (`all-MiniLM-L6-v2`) — local embeddings, no PyTorch
 - **ChromaDB** — persistent vector store
 - **SQLAlchemy 2.0 + SQLite** — relational system of record
 - **FastAPI** + **Uvicorn** — HTTP service
@@ -129,42 +107,48 @@ token-cost logging.
 app/
 ├── config.py        # env loading + key check (once)
 ├── llm.py           # model factory — the only place that builds the LLM client
+├── auth.py          # agent accounts + sign-in sessions
 ├── schemas.py       # Pydantic contracts: Category, Priority, TicketTriage, RoutedTicket
 ├── triage.py        # triage_chain: prompt | structured model (few-shot)
 ├── routing.py       # deterministic team + SLA rules (no LLM)
 ├── pipeline.py      # full chain: triage | route
-├── embeddings.py    # embedding model factory (sentence-transformers)
+├── embeddings.py    # embedding model factory (MiniLM on ONNX)
 ├── vector_store.py  # ChromaDB persistent store + retriever
 ├── rag.py           # RAG-augmented triage chain (retrieve → augment → generate)
 ├── escalation.py    # cheap LLM detector for senior-human escalation signals
 ├── draft.py         # response-drafting chain (RAG + generative, temp=0.3)
-├── graph.py         # LangGraph workflow: triage → escalation → [branch] → persist → [skip|draft]
+├── graph.py         # LangGraph workflow: triage + escalation (parallel) → route → persist
 ├── service.py       # process_ticket(): pre-LangGraph orchestrator (now superseded by graph.py)
 ├── db/
-│   ├── models.py        # SQLAlchemy ORM: Ticket
-│   ├── session.py       # engine + SessionLocal + init_db
+│   ├── models.py        # SQLAlchemy ORM: Ticket, TicketEvent, Agent, AgentSession
+│   ├── session.py       # engine + SessionLocal + init_db (also upgrades older databases)
 │   └── repository.py    # TicketRepository — the only SQL-speaking code (+ analytics)
 ├── api/
 │   ├── main.py          # FastAPI app (thin): lifespan + middleware + include_router
-│   ├── schemas.py       # API DTOs: TicketRequest/Response, TicketRecord, AnalyticsResponse
-│   ├── dependencies.py  # get_ticket_repository (dependency injection)
+│   ├── schemas.py       # API DTOs: TicketRequest/Response, TicketDetail, ...
+│   ├── dependencies.py  # repository + current_agent (dependency injection)
 │   └── routers/
 │       ├── health.py    # GET /health
-│       ├── tickets.py   # POST /tickets, GET /tickets, GET /tickets/{id}
+│       ├── auth.py      # agent sign-in and sign-out
+│       ├── tickets.py   # create, list, update, draft, reply
 │       └── analytics.py # GET /analytics
 ├── observability/
 │   ├── logger.py        # structured JSON logging
 │   ├── tracing.py       # LangSmith tracing status
-│   └── runner.py        # run_triage(): graph + latency + token-cost logging
+│   └── runner.py        # run_triage() + run_draft(), with latency + token-cost logging
 └── eval/
     └── harness.py       # golden-set load + accuracy / P-R-F1 / confusion matrix
 data/eval/golden_set.jsonl  # 18 human-labeled tickets (ground truth)
 scripts/run_eval.py         # CLI: prints the triage scorecard
-Dockerfile                  # CPU-torch, layer-cached deps, baked model, non-root
+scripts/create_agent.py     # CLI: adds an agent who can sign in
+tests/                      # pytest suite (no LLM calls, no network)
+Dockerfile                  # layer-cached deps, baked model, non-root
 docker-compose.yml          # one-command run + persistent volume + healthcheck
 .dockerignore               # keeps .venv/secrets/local DBs out of the image
 store/                      # e-commerce storefront (React + Vite + Tailwind)
 ├── src/App.jsx             # the store + "Raise a query" modal (calls /api/tickets)
+├── src/Workspace.jsx       # agents: ticket list + TicketPanel.jsx
+├── src/Dashboard.jsx       # agents: live KPIs and charts
 └── vite.config.js          # dev server + /api proxy to the backend (no CORS in dev)
 app/notifications/email.py  # customer email (smtplib; dry-run without SMTP creds)
 experiments/         # learning scripts (Modules 1–9)
@@ -214,11 +198,17 @@ python -m uvicorn app.api.main:app
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/tickets` | Triage, route, escalate, draft a reply |
-| `GET` | `/tickets` | List tickets (paginated: `?limit=&offset=`) |
-| `GET` | `/tickets/{id}` | Fetch one ticket (404 if missing) |
-| `GET` | `/analytics` | Aggregate counts by priority/category/status/team |
+| `POST` | `/tickets` | Triage, route and save a ticket |
 | `GET` | `/health` | Liveness probe |
+| `POST` | `/auth/login`, `/auth/logout` | Agent sign-in and sign-out |
+| `GET` | `/tickets` 🔒 | List tickets (`?status=&priority=&team=&search=&limit=&offset=`) |
+| `GET` | `/tickets/{id}` 🔒 | One ticket with its draft and history |
+| `PATCH` | `/tickets/{id}` 🔒 | Change status, priority, category, team or assignee |
+| `POST` | `/tickets/{id}/draft` 🔒 | Write a new AI draft |
+| `POST` | `/tickets/{id}/reply` 🔒 | Email the customer an approved reply |
+| `GET` | `/analytics` 🔒 | Aggregate counts by priority/category/status/team |
+
+🔒 needs a signed-in agent.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/tickets \
@@ -254,10 +244,30 @@ so submitting a query triages it live, shows the result, and emails the customer
 > break — run `node node_modules/vite/bin/vite.js` instead, or use a hyphenated
 > folder name (as a cloned GitHub repo would have).
 
+### Agent workspace
+
+Create an agent, then sign in at http://localhost:5173/workspace:
+
+```powershell
+python -m scripts.create_agent you@example.com "Your Name"
+# with Docker:
+docker compose exec api python -m scripts.create_agent you@example.com "Your Name"
+```
+
+Run it again with the same email to reset the password. Set `COOKIE_SECURE=true`
+in `.env` once the site is served over HTTPS.
+
 ### Email notifications
 
 Set Gmail SMTP in `.env` (see `.env.example` for app-password steps). With no
 `SMTP_PASSWORD`, the app runs in dry-run (composes + logs the email, never sends).
+
+### Tests
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest
+```
 
 ### Evaluation
 
@@ -273,6 +283,9 @@ Triage is measured against a human-labeled golden set (`data/eval/golden_set.jso
   Priority (exact)    :  66.7%
   Priority (within 1) : 100.0%   (priority is ordinal + subjective)
 ```
+
+These figures were measured with Llama 3.3 70B, which Groq has since retired. Run
+the eval again to get them for the current model.
 
 Reports per-category precision/recall/F1 and a confusion matrix so prompt/model
 changes can be evaluated as a measurable regression test, not a guess.

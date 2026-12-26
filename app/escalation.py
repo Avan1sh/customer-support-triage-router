@@ -5,23 +5,20 @@ ticket, so we use a SMALLER/CHEAPER model than the main triage. Big models
 for hard reasoning, small models for filters/classifiers.
 """
 import os
-from langchain_groq import ChatGroq
+
 from langchain_core.prompts import ChatPromptTemplate
 
+from app.config import GROQ_MODEL
+from app.llm import structured_model
 from app.schemas import EscalationDecision
 
-# Cost-vs-reliability lesson (real bug we hit): the 8B "instant" model
-# returned "False" (string) instead of false (bool) for structured output,
-# breaking schema validation. The honest fix is to fall back to the same
-# reliable model as triage. Override via GROQ_DETECTOR_MODEL once you find
-# a small model that handles this schema (try gemma2-9b-it or json_mode).
-_DETECTOR_MODEL = os.getenv("GROQ_DETECTOR_MODEL") or os.getenv(
-    "GROQ_MODEL", "llama-3.3-70b-versatile"
-)
+# Cost-vs-reliability lesson (real bug we hit): a small model returned "False"
+# (string) instead of false (bool), breaking schema validation. So we default to
+# the triage model. openai/gpt-oss-20b is cheaper and enforces the schema; run
+# the eval before switching GROQ_DETECTOR_MODEL to it.
+_DETECTOR_MODEL = os.getenv("GROQ_DETECTOR_MODEL") or GROQ_MODEL
 
-_detector = ChatGroq(model=_DETECTOR_MODEL, temperature=0).with_structured_output(
-    EscalationDecision
-)
+_detector = structured_model(EscalationDecision, model=_DETECTOR_MODEL)
 
 _PROMPT = ChatPromptTemplate.from_messages(
     [

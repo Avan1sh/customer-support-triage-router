@@ -20,7 +20,7 @@ with TestClient(app) as client:
     r = client.post("/tickets", json={"text": ""})
     print(f"POST /tickets (empty)   -> {r.status_code} (rejected pre-LLM, no cost)")
 
-    # 3) A real ticket - full triage + route + escalation + draft.
+    # 3) A real ticket - full triage + route + escalation.
     r = client.post(
         "/tickets",
         json={"text": "I was double charged for my subscription and want a refund."},
@@ -28,7 +28,7 @@ with TestClient(app) as client:
     print(f"\nPOST /tickets (real)    -> {r.status_code}")
     print(json.dumps(r.json(), indent=2))
 
-    # 4) An escalation case - draft_reply should be null.
+    # 4) An escalation case - no AI draft; a human writes to this customer.
     r = client.post(
         "/tickets",
         json={"text": "Third time reporting this and you keep ignoring me. "
@@ -36,5 +36,4 @@ with TestClient(app) as client:
     )
     body = r.json()
     print(f"\nPOST /tickets (angry)   -> {r.status_code}")
-    print(f"  escalated   : {body['escalated']}  signals={body['escalation_signals']}")
-    print(f"  draft_reply : {body['draft_reply']}  (None = human handles it)")
+    print(f"  escalated   : {body['escalated']}")

@@ -7,7 +7,7 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda, RunnableParallel
 
-from app.llm import get_model
+from app.llm import structured_model
 from app.schemas import TicketTriage
 from app.vector_store import get_vector_store
 
@@ -55,5 +55,5 @@ rag_triage_chain = (
         ticket=RunnableLambda(lambda x: x["ticket"]),
     )
     | _RAG_PROMPT
-    | get_model().with_structured_output(TicketTriage)
+    | structured_model(TicketTriage)
 )

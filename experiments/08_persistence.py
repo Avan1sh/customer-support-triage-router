@@ -28,5 +28,5 @@ for t in repo.list_all():
     print(f"#{t.id} [{t.created_at:%Y-%m-%d %H:%M}] {t.priority:8} {t.category:16} -> {t.assigned_team}")
 
 print("\n--- Open tickets only ---")
-for t in repo.list_by_status("Open"):
+for t in repo.list_all(status="Open"):
     print(f"#{t.id} {t.summary}")

@@ -5,11 +5,23 @@ models) and app/db/models.py (the storage models). Why: the API contract
 should stay stable and minimal even when internals change. This boundary is
 the DTO (Data Transfer Object) pattern.
 """
-from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+
+from app.db.models import TicketStatus
+from app.schemas import Category, Priority
+
+# The DB stores UTC without an offset. Add it back, or browsers would read the
+# time as local and show SLA countdowns that are hours off.
+UtcDatetime = Annotated[
+    datetime,
+    AfterValidator(lambda d: d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d),
+]
 
 
-# --- POST /tickets -------------------------------------------------------
+# --- POST /tickets (public) ----------------------------------------------
 class TicketRequest(BaseModel):
     """What a client POSTs to create/triage a ticket."""
 
@@ -21,41 +33,48 @@ class TicketRequest(BaseModel):
     )
     email: EmailStr | None = Field(
         default=None,
-        description="Customer email; if given, we send a confirmation + reply.",
+        description="Customer email; if given, we send a confirmation there, "
+        "and later the reply.",
         examples=["customer@example.com"],
     )
 
 
-class DraftReplyOut(BaseModel):
-    subject: str
-    body: str
-    tone: str
-
-
 class TicketResponse(BaseModel):
-    """The live triage result returned from POST /tickets."""
+    """What the CUSTOMER gets back from POST /tickets.
+
+    Internal judgments (the escalation signals, the AI's reasoning, the draft
+    reply nobody has reviewed yet) are left out on purpose.
+    """
 
     ticket_id: int
     category: str
     priority: str
     summary: str
-    reasoning: str
     assigned_team: str
     sla_hours: int
     escalated: bool
-    escalation_severity: str
-    escalation_signals: list[str]
-    draft_reply: DraftReplyOut | None = None
     email_queued: bool = False  # True only if a real email will actually be sent
 
 
-# --- GET /tickets, GET /tickets/{id} -------------------------------------
+# --- Agent sign-in -------------------------------------------------------
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=200)
+
+
+class AgentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    email: str
+    name: str
+
+
+# --- Agent workspace -----------------------------------------------------
 class TicketRecord(BaseModel):
-    """A persisted ticket row, as returned by the read endpoints.
+    """A ticket as it appears in the list.
 
     from_attributes=True lets Pydantic build this straight from a SQLAlchemy
-    ORM object (reading .id, .category, ... as attributes). Note we omit
-    'reasoning' - an internal justification the API consumer doesn't need.
+    ORM object (reading .id, .category, ... as attributes).
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -66,14 +85,67 @@ class TicketRecord(BaseModel):
     priority: str
     summary: str
     assigned_team: str
+    assignee: str | None
     sla_hours: int
     status: str
-    created_at: datetime
+    escalated: bool | None
+    created_at: UtcDatetime
+    due_at: UtcDatetime | None
+    first_reply_at: UtcDatetime | None
+    resolved_at: UtcDatetime | None
+
+
+class TicketEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor: str
+    kind: str
+    data: dict
+    created_at: UtcDatetime
+
+
+class TicketDetail(TicketRecord):
+    """Everything an agent needs to work one ticket."""
+
+    customer_email: str | None
+    reasoning: str
+    escalation_severity: str | None
+    escalation_signals: list[str] | None
+    escalation_reasoning: str | None
+    draft_subject: str | None
+    draft_body: str | None
+    events: list[TicketEventOut] = []
+
+
+class TicketUpdate(BaseModel):
+    """Fields an agent can change. Leave a field out to keep it as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The defaults are never applied: the route only reads fields that were sent.
+    status: TicketStatus = TicketStatus.OPEN
+    category: Category = Category.TECHNICAL
+    priority: Priority = Priority.LOW
+    assigned_team: str = ""
+    assignee: EmailStr | None = None  # null unassigns
+
+
+class ReplyRequest(BaseModel):
+    # One line only: a line break in an email subject could inject headers.
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class ReplyResponse(BaseModel):
+    delivery: Literal["sent", "not_configured", "failed", "no_email"]
+    ticket: TicketDetail
 
 
 # --- GET /analytics ------------------------------------------------------
 class AnalyticsResponse(BaseModel):
     total: int
+    escalated: int
     by_priority: dict[str, int]
     by_category: dict[str, int]
     by_status: dict[str, int]

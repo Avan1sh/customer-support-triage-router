@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db.session import init_db
-from app.api.routers import health, tickets, analytics
+from app.api.routers import analytics, auth, health, tickets
 from app.observability.logger import get_logger
 from app.observability.tracing import tracing_status
 
@@ -35,7 +35,7 @@ app = FastAPI(
     title="Customer Support Triage & Resolution Router",
     description="Classifies, prioritizes, routes, escalates, and drafts replies "
     "for incoming customer-support tickets.",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=lifespan,
 )
 
@@ -70,5 +70,6 @@ async def log_requests(request: Request, call_next):
 
 # Mount each feature's router. Order doesn't matter; paths are unique.
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(tickets.router)
 app.include_router(analytics.router)

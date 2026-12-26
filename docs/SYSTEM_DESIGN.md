@@ -41,9 +41,9 @@ the loop for anything sensitive.
                  ▼                              ▼
  ┌─────────────────────────────────┐   ┌──────────────────────┐
  │ LangGraph workflow              │   │ SQLite (system of     │
- │  triage(RAG) → escalation →     │   │ record) — tickets,    │
- │  [branch] → persist →           │   │ status, timestamps    │
- │  [skip | draft]                 │   └──────────────────────┘
+ │  triage(RAG) ∥ escalation →     │   │ record) — tickets,    │
+ │  route → persist                │   │ history, agents       │
+ │  then in background: draft      │   └──────────────────────┘
  └───────┬─────────────────────────┘   ┌──────────────────────┐
          │ retrieve precedent          │ ChromaDB (vector      │
          └────────────────────────────▶│ index) — semantic     │
@@ -75,8 +75,8 @@ shapes, so we run both and keep them in sync via one write path
 (`service` / `persist` node). Trade-off: two stores to keep consistent.
 
 **Chains where possible, agents where necessary.** Phases 1–3 are deterministic
-chains (LCEL). Only Phase 4 introduces LangGraph, and even then branching is
-driven by cheap pure functions reading state — the LLM's judgment is captured
+chains (LCEL). Only Phase 4 introduces LangGraph, and even then routing is
+done by cheap pure functions reading state — the LLM's judgment is captured
 in a *node* that writes to state, not in the routing logic. This keeps the
 system debuggable and cheap versus an open-ended ReAct loop.
 
@@ -84,8 +84,9 @@ system debuggable and cheap versus an open-ended ReAct loop.
 mapping to a team + SLA is a lookup table — faster, cheaper, auditable. Knowing
 *not* to use the LLM here is deliberate.
 
-**Human-in-the-loop for replies.** Drafts are suggestions for a human to review;
-escalated tickets get no AI reply at all. Prevents the LLM from making
+**Human-in-the-loop for replies.** Drafts are suggestions for a human to review:
+nothing the AI writes is emailed until a signed-in agent sends it from the
+workspace. Escalated tickets get no draft unless an agent asks for one. Prevents the LLM from making
 unauthorized promises (refunds, commitments).
 
 **Email as a background task.** SMTP runs in a FastAPI `BackgroundTask` so a slow
@@ -142,5 +143,5 @@ right for a demo. To scale:
   answer, so accuracy metrics don't apply).
 - Index **resolved** tickets with their resolutions so drafts are grounded in
   how issues were actually fixed.
-- Add authentication, per-tenant isolation, and PII redaction before embedding.
+- Add per-tenant isolation and PII redaction before embedding.
 - CI gate: fail the build if eval accuracy regresses.
