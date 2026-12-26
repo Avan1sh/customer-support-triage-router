@@ -14,6 +14,8 @@ from app.observability.logger import get_logger
 
 _log = get_logger()
 
+_PROJECT_ROOT = Path(__file__).parent.parent  # a relative path starts here
+
 _FRESH_S = 10 * 60
 _RETRY_S = 60  # after a failure, so a store that is down doesn't slow every chat
 _MAX_PRODUCTS = 100  # keeps the prompt bounded; beyond this, use retrieval
@@ -24,7 +26,7 @@ _next_fetch = 0.0
 
 @lru_cache
 def help_text() -> str:
-    return Path(KNOWLEDGE_FILE).read_text(encoding="utf-8")
+    return (_PROJECT_ROOT / KNOWLEDGE_FILE).read_text(encoding="utf-8")
 
 
 def _describe(product: dict) -> str:

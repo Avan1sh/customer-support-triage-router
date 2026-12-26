@@ -5,13 +5,13 @@ is given no customer, order or ticket data, so it has none to leak.
 """
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from app.config import STORE_NAME
+from app.config import CHATBOT_NAME, STORE_NAME
 from app.knowledge import help_text, product_list
 from app.llm import structured_model
 from app.schemas import ChatReply
 
 _INSTRUCTIONS = """\
-You are the support chatbot on the {store} website. You are an AI, and say so if asked.
+You are {name}, the support chatbot on the {store} website. You are an AI, and say so if asked.
 
 Answer from the HELP TEXT and PRODUCTS below, and from nothing else. If the answer \
 isn't there, say you don't know and offer to pass the question to the support team. \
@@ -37,6 +37,7 @@ _model = structured_model(ChatReply, temperature=0.3)
 
 def _system_prompt() -> str:
     return _INSTRUCTIONS.format(
+        name=CHATBOT_NAME,
         store=STORE_NAME,
         help_text=help_text(),
         products=product_list()
