@@ -27,9 +27,9 @@ from app.notifications.email import (
 )
 from app.observability.logger import get_logger
 from app.observability.runner import run_draft, run_draft_in_background, run_triage
+from app.precedent import index_ticket
 from app.routing import ALL_TEAMS
 from app.schemas import Priority
-from app.vector_store import update_ticket_category
 
 _log = get_logger()
 
@@ -63,12 +63,12 @@ def create_ticket(req: TicketRequest, background_tasks: BackgroundTasks) -> Tick
     customer doesn't wait on SMTP or on an LLM call only agents need.
     """
     try:
-        # run_triage() logs latency/tokens on success and the full exception on
-        # failure, so here we only need to translate failure into a clean 502.
+        # A ticket is saved even if the AI is down, so this only fails if saving
+        # does. run_triage() logs the exception; here it becomes a clean 502.
         state = run_triage(req.text, customer_email=req.email)
     except Exception as exc:
         raise HTTPException(
-            status_code=502, detail="Triage failed; please retry."
+            status_code=502, detail="Your message could not be saved; please retry."
         ) from exc
 
     routed = state["routed"]
@@ -153,11 +153,13 @@ def update_ticket(
     before = _get_or_404(ticket_id, repo)
     ticket = repo.update(ticket_id, changes, actor=agent.email)
     if ticket.category != before.category:
+        # The precedent reads the corrected category by itself. This is for a ticket
+        # that isn't indexed yet, because the AI was unavailable when it came in.
         try:
-            update_ticket_category(ticket_id, ticket.category)
-        except Exception:  # the correction is saved; only the precedent is stale
+            index_ticket(ticket_id, ticket.text)
+        except Exception:
             _log.error(
-                "reindex_failed",
+                "index_failed",
                 extra={"fields": {"ticket_id": ticket_id}},
                 exc_info=True,
             )

@@ -13,7 +13,6 @@ services:
     environment:
       # Point storage at the mounted volume so data persists across restarts.
       DATABASE_URL: "sqlite:////app/store/support.db"  # 4 slashes = absolute path
-      CHROMA_DIR: "/app/store/chroma_db"
     volumes:
       - store:/app/store     # named volume survives `docker compose down`
     restart: unless-stopped

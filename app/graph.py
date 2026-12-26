@@ -7,6 +7,9 @@ Triage and escalation don't depend on each other, so they run in PARALLEL: the
 customer waits for the slower of the two LLM calls, not for both in turn.
 Drafting a reply is not part of the graph. Only agents see drafts, so it runs
 after the customer has their answer (see app/observability/runner.py).
+
+If the AI fails, the ticket is still saved, with default values and a summary
+that asks an agent to sort it. Losing a customer's message is worse than that.
 """
 from typing import TypedDict
 
@@ -15,10 +18,17 @@ from langgraph.graph import StateGraph, START, END
 from app.db.repository import TicketRepository
 from app.escalation import escalation_chain
 from app.observability.logger import get_logger
+from app.precedent import index_ticket
 from app.rag import rag_triage_chain
 from app.routing import route
-from app.schemas import TicketTriage, RoutedTicket, EscalationDecision
-from app.vector_store import add_tickets
+from app.schemas import (
+    Category,
+    EscalationDecision,
+    EscalationSeverity,
+    Priority,
+    RoutedTicket,
+    TicketTriage,
+)
 
 _log = get_logger()
 
@@ -29,6 +39,7 @@ class TriageState(TypedDict, total=False):
     triage: TicketTriage            # set by triage_node
     escalation: EscalationDecision  # set by escalation_node
     routed: RoutedTicket            # set by route_node
+    untriaged: bool                 # set by triage_node if the AI failed
     ticket_id: int                  # set by persist_node
 
 
@@ -36,11 +47,35 @@ _repo = TicketRepository()
 
 
 def triage_node(state: TriageState) -> dict:
-    return {"triage": rag_triage_chain.invoke({"ticket": state["ticket"]})}
+    try:
+        return {"triage": rag_triage_chain.invoke({"ticket": state["ticket"]})}
+    except Exception:
+        _log.error("triage_unavailable", exc_info=True)
+        return {
+            "untriaged": True,
+            "triage": TicketTriage(
+                category=Category.COMPLAINT,  # goes to Customer Success, who can sort it
+                priority=Priority.HIGH,
+                summary=f"Needs sorting: {state['ticket'][:200]}",
+                reasoning="The AI was unavailable, so the category and priority are "
+                "defaults. Please set the right ones.",
+            ),
+        }
 
 
 def escalation_node(state: TriageState) -> dict:
-    return {"escalation": escalation_chain.invoke({"ticket": state["ticket"]})}
+    try:
+        return {"escalation": escalation_chain.invoke({"ticket": state["ticket"]})}
+    except Exception:
+        _log.error("escalation_unavailable", exc_info=True)
+        return {
+            "escalation": EscalationDecision(
+                should_escalate=False,
+                signals=[],
+                severity=EscalationSeverity.LOW,
+                reasoning="The AI was unavailable, so this was not checked.",
+            )
+        }
 
 
 def route_node(state: TriageState) -> dict:
@@ -55,11 +90,10 @@ def persist_node(state: TriageState) -> dict:
         escalation=state["escalation"],
         customer_email=state.get("customer_email"),
     )
+    if state.get("untriaged"):  # its category is a guess, so no precedent
+        return {"ticket_id": saved.id}
     try:
-        add_tickets(
-            [state["ticket"]],
-            [{"category": routed.category.value, "ticket_id": saved.id}],
-        )
+        index_ticket(saved.id, state["ticket"])
     except Exception:
         # The ticket is already saved. Failing here would make the customer
         # retry and create a duplicate, only because it can't serve as precedent.

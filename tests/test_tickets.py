@@ -2,9 +2,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import vector_store
+from app import graph
 from app.api.routers import tickets as tickets_router
 from app.notifications.email import Delivery
+from app.precedent import similar_tickets
 from app.schemas import Category, Priority
 from tests.conftest import AGENT
 
@@ -53,10 +54,25 @@ def test_ticket_survives_a_failed_draft(agent, submit, llm):
     assert retried["draft_body"] == "We're looking into it."
 
 
-def test_failed_triage_is_a_clean_502(agent, client, llm):
-    llm["triage"] = RuntimeError("LLM is down")
+def test_ticket_is_saved_when_the_ai_is_down(agent, submit, llm):
+    llm["triage"] = llm["escalation"] = llm["draft"] = RuntimeError("LLM is down")
+    ticket_id = submit("Where is my coat?")
+    ticket = agent.get(f"/tickets/{ticket_id}").json()
+    assert ticket["summary"] == "Needs sorting: Where is my coat?"
+    assert (ticket["priority"], ticket["escalated"]) == ("High", False)
+
+    # Its category is a guess, so it isn't precedent until an agent sets the real one.
+    assert similar_tickets("Where is my coat?") == []
+    agent.patch(f"/tickets/{ticket_id}", json={"category": "Technical"})
+    assert similar_tickets("Where is my coat?") == [("Technical", "Where is my coat?")]
+
+
+def test_unsaved_ticket_is_a_clean_502(client, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("Database is down")
+
+    monkeypatch.setattr(graph._repo, "add", fail)
     assert client.post("/tickets", json={"text": "Help me"}).status_code == 502
-    assert agent.get("/tickets").json() == []
 
 
 def test_due_time_is_utc_and_matches_the_sla(agent, submit):
@@ -88,10 +104,8 @@ def test_team_an_agent_picked_is_kept(agent, submit):
 
 
 def test_corrected_category_updates_the_precedent(agent, submit):
-    ticket_id = submit()
-    agent.patch(f"/tickets/{ticket_id}", json={"category": "Complaint"})
-    stored = vector_store.get_vector_store().get(where={"ticket_id": ticket_id})
-    assert [m["category"] for m in stored["metadatas"]] == ["Complaint"]
+    agent.patch(f"/tickets/{submit('Help')}", json={"category": "Complaint"})
+    assert similar_tickets("Help") == [("Complaint", "Help")]
 
 
 def test_status_and_assignee(agent, submit):

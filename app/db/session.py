@@ -1,22 +1,53 @@
 """Database engine + session factory.
 
-- engine: the connection manager to the actual DB file.
+- engine: the connection manager to the actual database.
 - SessionLocal: a factory that hands out short-lived 'sessions' (work units).
 """
+import json
 import os
 from datetime import timedelta
 
-from sqlalchemy import create_engine, inspect, select, text
+import numpy as np
+from sqlalchemy import create_engine, event, inspect, select, text
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Base, Ticket
 
-# Config from the environment (12-factor): defaults to a local file, but in
-# Docker we point it at a mounted volume so data survives container restarts.
-# To move to Postgres later, ONLY this URL changes (e.g. postgresql+psycopg://...).
-_DB_URL = os.getenv("DATABASE_URL", "sqlite:///support.db")
 
-engine = create_engine(_DB_URL, echo=False)  # echo=True prints every SQL statement
+
+def _create_engine(url: str) -> Engine:
+    """Connect to SQLite or Postgres. Takes a Postgres URL as Neon displays it."""
+    if url.startswith(("postgres://", "postgresql://")):
+        url = "postgresql+psycopg://" + url.split("://", 1)[1]
+    if make_url(url).get_backend_name() == "sqlite":
+        engine = create_engine(url)
+        event.listen(engine, "connect", _add_vector_function)
+        return engine
+    return create_engine(
+        url,
+        # Neon closes idle connections when it goes to sleep, so test each one
+        # before using it instead of failing the first request afterwards.
+        pool_pre_ping=True,
+        # A pooler such as PgBouncer can switch servers between transactions, and
+        # the next one wouldn't know our prepared statements.
+        connect_args={"prepare_threshold": None},
+    )
+
+
+def _add_vector_function(connection, _) -> None:
+    """Give SQLite the one pgvector function we use, so both run the same query."""
+
+    def cosine_distance(a: str, b: str) -> float:
+        x, y = np.array(json.loads(a)), np.array(json.loads(b))
+        return float(1 - x @ y / (np.linalg.norm(x) * np.linalg.norm(y)))
+
+    connection.create_function("cosine_distance", 2, cosine_distance, deterministic=True)
+
+
+# Config from the environment (12-factor): a local file by default, Postgres
+# where the service is hosted.
+engine = _create_engine(os.getenv("DATABASE_URL", "sqlite:///support.db"))
 
 # expire_on_commit=False -> objects stay usable after the session closes,
 # so we can return them from the repository without surprise lazy-load errors.
@@ -25,6 +56,9 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 def init_db() -> None:
     """Create missing tables and columns. Safe to call repeatedly (idempotent)."""
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(engine)
     _upgrade_tickets_table()
 

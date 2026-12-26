@@ -8,18 +8,14 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from app.llm import structured_model
+from app.precedent import SimilarTicket, similar_tickets
 from app.schemas import DraftReply
-from app.vector_store import get_vector_store
-
-_K = 3
 
 
-def _format_precedent(docs) -> str:
-    if not docs:
+def _format_precedent(tickets: list[SimilarTicket]) -> str:
+    if not tickets:
         return "No similar past tickets found."
-    return "\n".join(
-        f"- ({d.metadata.get('category', '?')}) {d.page_content}" for d in docs
-    )
+    return "\n".join(f"- ({t.category}) {t.text}" for t in tickets)
 
 
 def _build_inputs(inputs: dict) -> dict:
@@ -28,10 +24,8 @@ def _build_inputs(inputs: dict) -> dict:
     The ticket is already indexed by now, so exclude it: otherwise it is always
     its own closest match and takes a slot from real precedent.
     """
-    docs = get_vector_store().similarity_search(
-        inputs["ticket"], k=_K, filter={"ticket_id": {"$ne": inputs["ticket_id"]}}
-    )
-    return {**inputs, "precedent": _format_precedent(docs)}
+    similar = similar_tickets(inputs["ticket"], exclude_id=inputs["ticket_id"])
+    return {**inputs, "precedent": _format_precedent(similar)}
 
 
 _PROMPT = ChatPromptTemplate.from_messages(

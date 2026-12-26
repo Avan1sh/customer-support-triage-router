@@ -58,6 +58,17 @@ def save_agent(email: str, name: str, password: str) -> bool:
         return created
 
 
+def create_first_agent() -> None:
+    """Add the agent named in the environment, if there are no agents yet.
+
+    Free hosting often has no shell to run scripts/create_agent.py in.
+    """
+    email = os.getenv("FIRST_AGENT_EMAIL")
+    password = os.getenv("FIRST_AGENT_PASSWORD")
+    if email and password and not list_agents():
+        save_agent(email, os.getenv("FIRST_AGENT_NAME", "Support"), password)
+
+
 def sign_in(email: str, password: str) -> tuple[Agent, str] | None:
     """Check the password and open a session. Returns the agent and its token."""
     with SessionLocal() as session:

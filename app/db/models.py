@@ -8,6 +8,7 @@ All datetimes are stored in UTC.
 from datetime import datetime, timezone
 from enum import Enum
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -61,6 +62,15 @@ class Ticket(Base):
 
     def __repr__(self) -> str:
         return f"<Ticket #{self.id} {self.category}/{self.priority} {self.status}>"
+
+
+class TicketEmbedding(Base):
+    """What a ticket means, as a vector, to find similar ones. See app/precedent.py."""
+
+    __tablename__ = "ticket_embeddings"
+
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(384))  # MiniLM's size
 
 
 class TicketEvent(Base):

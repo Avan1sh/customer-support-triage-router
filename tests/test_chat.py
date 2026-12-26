@@ -123,7 +123,7 @@ def test_ticket_submissions_are_rate_limited(client):
 
 
 def test_browser_on_the_store_can_read_replies_and_errors(client, prompts):
-    origin = {"Origin": "https://vamp-gen.vercel.app"}
+    origin = {"Origin": "https://shop.test"}
     preflight = client.options(
         "/chat",
         headers={
@@ -137,4 +137,5 @@ def test_browser_on_the_store_can_read_replies_and_errors(client, prompts):
     responses = [client.post("/chat", json=body, headers=origin) for _ in range(31)]
     responses.append(client.post("/tickets", json={}, headers=origin))
     assert [r.status_code for r in responses[-3:]] == [200, 429, 422]
-    assert all(r.headers["access-control-allow-origin"] == "*" for r in responses)
+    allowed = {r.headers.get("access-control-allow-origin") for r in responses}
+    assert allowed == {"https://shop.test"}

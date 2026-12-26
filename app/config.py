@@ -6,6 +6,12 @@ load_dotenv()
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
+# Websites whose pages may call this API from a browser, separated by commas.
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").replace(" ", "").split(",")
+
+# The header in which the hosting provider puts a visitor's address, if it has one.
+CLIENT_IP_HEADER = os.getenv("CLIENT_IP_HEADER", "")
+
 # Only send the login cookie over HTTPS. Turn on wherever the site has HTTPS.
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 

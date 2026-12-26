@@ -3,25 +3,20 @@ precedent, then triage the new ticket consistently.
 
 Classic RAG shape:  retrieve -> augment prompt -> generate.
 """
-from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda, RunnableParallel
 
 from app.llm import structured_model
+from app.precedent import SimilarTicket, similar_tickets
 from app.schemas import TicketTriage
-from app.vector_store import get_vector_store
-
-_K = 3  # how many similar past tickets to retrieve as context
 
 
-def _format_similar(docs: list[Document]) -> str:
+def _format_similar(tickets: list[SimilarTicket]) -> str:
     """Turn retrieved tickets into a readable precedent block for the prompt."""
-    if not docs:
+    if not tickets:
         return "No similar past tickets found."
     return "\n".join(
-        f"- (previously categorized as {d.metadata.get('category', 'Unknown')}) "
-        f"{d.page_content}"
-        for d in docs
+        f"- (previously categorized as {t.category}) {t.text}" for t in tickets
     )
 
 
@@ -41,17 +36,14 @@ _RAG_PROMPT = ChatPromptTemplate.from_messages(
     ]
 )
 
-# A retriever is a Runnable:  query string -> list[Document]
-_retriever = get_vector_store().as_retriever(search_kwargs={"k": _K})
-
 # The RAG chain in canonical LCEL form.
 #   input: {"ticket": "<text>"}
-#   - context branch: extract text -> retrieve docs -> format to a string
+#   - context branch: extract text -> find similar tickets -> format
 #   - ticket branch : pass the text through unchanged
 #   both keys feed the prompt -> structured model -> TicketTriage
 rag_triage_chain = (
     RunnableParallel(
-        context=RunnableLambda(lambda x: x["ticket"]) | _retriever | RunnableLambda(_format_similar),
+        context=RunnableLambda(lambda x: _format_similar(similar_tickets(x["ticket"]))),
         ticket=RunnableLambda(lambda x: x["ticket"]),
     )
     | _RAG_PROMPT

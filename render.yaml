@@ -1,0 +1,39 @@
+# Render Blueprint: the support service (chatbot, tickets and agent workspace).
+# Steps to go live are in docs/DEPLOY.md. Render asks for the `sync: false` values
+# when you create the Blueprint; they never go in git.
+services:
+  - type: web
+    name: vampgen-support
+    runtime: docker
+    plan: free
+    region: ohio # next to vampgen-api
+    branch: main
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DATABASE_URL # Neon's connection string
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM # a sender you verified in Brevo
+        sync: false
+      # Your sign-in for the workspace, created the first time the service starts.
+      - key: FIRST_AGENT_EMAIL
+        sync: false
+      - key: FIRST_AGENT_PASSWORD # at least 10 characters
+        sync: false
+      - key: STORE_NAME
+        value: VampGen
+      - key: STORE_PRODUCTS_URL
+        value: https://vampgen-api.onrender.com/api/products
+      - key: ALLOWED_ORIGINS
+        value: https://vamp-gen.vercel.app
+      - key: COOKIE_SECURE
+        value: "true"
+      # Render sits behind Cloudflare, which sets this header itself, so a visitor
+      # can't fake it. Without it, Uvicorn falls back to X-Forwarded-For.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"

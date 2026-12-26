@@ -1,12 +1,21 @@
 """Per-visitor limits for the public endpoints that cost an LLM call.
 
 Counts are kept in memory, so they are per server process. Behind a reverse proxy,
-set FORWARDED_ALLOW_IPS for Uvicorn, or every visitor shares the proxy's address.
+set CLIENT_IP_HEADER (or FORWARDED_ALLOW_IPS for Uvicorn), or every visitor shares
+the proxy's address.
 """
 import time
 from collections import deque
 
 from fastapi import HTTPException, Request
+
+from app.config import CLIENT_IP_HEADER
+
+
+def visitor_address(request: Request) -> str:
+    if CLIENT_IP_HEADER and (address := request.headers.get(CLIENT_IP_HEADER)):
+        return address
+    return request.client.host if request.client else ""
 
 
 class RateLimit:
@@ -25,7 +34,7 @@ class RateLimit:
                 for visitor, hits in self._hits.items()
                 if hits[-1] > now - self.window_s
             }
-        visitor = request.client.host if request.client else ""
+        visitor = visitor_address(request)
         hits = self._hits.setdefault(visitor, deque())
         while hits and hits[0] <= now - self.window_s:
             hits.popleft()
