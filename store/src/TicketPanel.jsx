@@ -152,6 +152,19 @@ export default function TicketPanel({ ticketId, agent, options, now, onChanged, 
           {ticket.customer_email || 'No email address'} · {new Date(ticket.created_at).toLocaleString()}
         </p>
         <p className="mt-3 text-sm whitespace-pre-line break-words">{ticket.text}</p>
+        {ticket.conversation && (
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer text-gray-500">The whole chat</summary>
+            <ol className="mt-2 space-y-2 border-l-2 border-gray-200 pl-3">
+              {ticket.conversation.map((m, i) => (
+                <li key={i}>
+                  <span className="text-xs text-gray-500">{m.role === 'user' ? 'Customer' : 'Chatbot'}</span>
+                  <p className="whitespace-pre-line break-words">{m.content}</p>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
         <details className="mt-3 text-sm text-gray-600">
           <summary className="cursor-pointer text-gray-500">Why the AI triaged it this way</summary>
           <p className="mt-1">{ticket.reasoning}</p>

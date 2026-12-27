@@ -55,45 +55,62 @@ def _get_or_404(ticket_id: int, repo: TicketRepository) -> Ticket:
     return ticket
 
 
+def _receipt(ticket: Ticket) -> TicketResponse:
+    return TicketResponse(
+        ticket_id=ticket.id,
+        category=ticket.category,
+        priority=ticket.priority,
+        summary=ticket.summary,
+        assigned_team=ticket.assigned_team,
+        sla_hours=ticket.sla_hours,
+        escalated=bool(ticket.escalated),
+        # Only claim "emailed" if we can actually send (real credentials configured).
+        email_queued=bool(ticket.customer_email) and is_email_configured(),
+    )
+
+
 @router.post("", response_model=TicketResponse, dependencies=[Depends(ticket_limit)])
-def create_ticket(req: TicketRequest, background_tasks: BackgroundTasks) -> TicketResponse:
+def create_ticket(
+    req: TicketRequest,
+    background_tasks: BackgroundTasks,
+    repo: TicketRepository = Depends(get_ticket_repository),
+) -> TicketResponse:
     """Triage, route and save a ticket, then confirm it to the customer.
 
     The confirmation email and the draft reply run IN THE BACKGROUND, so the
-    customer doesn't wait on SMTP or on an LLM call only agents need.
+    customer doesn't wait on a mail server or on an LLM call only agents need.
     """
+    chat_id = str(req.chat_id) if req.chat_id else None
+    if chat_id and (ticket := repo.get_by_chat(chat_id)):
+        return _receipt(ticket)
     try:
         # A ticket is saved even if the AI is down, so this only fails if saving
         # does. run_triage() logs the exception; here it becomes a clean 502.
-        state = run_triage(req.text, customer_email=req.email)
+        state = run_triage(
+            req.text,
+            customer_email=req.email,
+            chat_id=chat_id,
+            conversation=[m.model_dump() for m in req.messages] or None,
+        )
     except Exception as exc:
+        # A second tap can overtake the check above. Then the first one has saved it.
+        if chat_id and (ticket := repo.get_by_chat(chat_id)):
+            return _receipt(ticket)
         raise HTTPException(
             status_code=502, detail="Your message could not be saved; please retry."
         ) from exc
 
-    routed = state["routed"]
-    escalated = state["escalation"].should_escalate
-    if req.email:
+    ticket = repo.get(state["ticket_id"])
+    if ticket.customer_email:
         background_tasks.add_task(
             send_ticket_email,
-            to=req.email,
-            ticket_id=state["ticket_id"],
-            escalated=escalated,
+            to=ticket.customer_email,
+            ticket_id=ticket.id,
+            escalated=bool(ticket.escalated),
         )
-    if not escalated:  # humans write to escalated customers personally
-        background_tasks.add_task(run_draft_in_background, state["ticket_id"])
-
-    return TicketResponse(
-        ticket_id=state["ticket_id"],
-        category=routed.category.value,
-        priority=routed.priority.value,
-        summary=routed.summary,
-        assigned_team=routed.assigned_team,
-        sla_hours=routed.sla_hours,
-        escalated=escalated,
-        # Only claim "emailed" if we can actually send (real SMTP configured).
-        email_queued=bool(req.email) and is_email_configured(),
-    )
+    if not ticket.escalated:  # humans write to escalated customers personally
+        background_tasks.add_task(run_draft_in_background, ticket.id)
+    return _receipt(ticket)
 
 
 @router.get("", response_model=list[TicketRecord])

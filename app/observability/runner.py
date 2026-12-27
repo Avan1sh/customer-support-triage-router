@@ -12,17 +12,22 @@ import time
 
 from langchain_core.callbacks import get_usage_metadata_callback
 
-from app.chat import answer
+from app.chat import ChatAnswer, answer
 from app.db.repository import TicketRepository
 from app.draft import draft_chain
 from app.graph import triage_graph
 from app.observability.logger import get_logger
-from app.schemas import ChatReply, DraftReply
+from app.schemas import DraftReply
 
 _log = get_logger()
 
 
-def run_triage(text: str, customer_email: str | None = None) -> dict:
+def run_triage(
+    text: str,
+    customer_email: str | None = None,
+    chat_id: str | None = None,
+    conversation: list[dict] | None = None,
+) -> dict:
     """Run the triage graph with latency + token logging. Returns the final state."""
     start = time.perf_counter()
     try:
@@ -30,7 +35,12 @@ def run_triage(text: str, customer_email: str | None = None) -> dict:
         # graph for the duration of this context - keyed by model name.
         with get_usage_metadata_callback() as cb:
             state = triage_graph.invoke(
-                {"ticket": text, "customer_email": customer_email}
+                {
+                    "ticket": text,
+                    "customer_email": customer_email,
+                    "chat_id": chat_id,
+                    "conversation": conversation,
+                }
             )
         usage = cb.usage_metadata
     except Exception:
@@ -113,7 +123,7 @@ def run_draft_in_background(ticket_id: int) -> None:
         )
 
 
-def run_chat(conversation: list[tuple[str, str]]) -> ChatReply:
+def run_chat(conversation: list[tuple[str, str]]) -> ChatAnswer:
     """Answer a chat message. The log has the cost, not what the customer wrote."""
     start = time.perf_counter()
     try:
@@ -126,7 +136,8 @@ def run_chat(conversation: list[tuple[str, str]]) -> ChatReply:
         "chat_completed",
         extra={"fields": {
             "messages": len(conversation),
-            "needs_human": reply.needs_human,
+            "asking_for": reply.asking_for,
+            "ticket_ready": reply.ticket is not None,
             "latency_ms": round((time.perf_counter() - start) * 1000, 1),
             "total_tokens": sum(
                 m.get("total_tokens", 0) for m in cb.usage_metadata.values()

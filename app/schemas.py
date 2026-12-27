@@ -72,13 +72,49 @@ class EscalationDecision(BaseModel):
 
 
 # --- Chatbot --------------------------------------------------------------
-class ChatReply(BaseModel):
-    """The chatbot's answer to a customer."""
+class ChatProblem(str, Enum):
+    ORDER = "Order late, damaged, wrong or missing"
+    RETURN = "Return or exchange"
+    PAYMENT = "Payment"
+    ACCOUNT = "Account or website"
+    OTHER = "Something else"
 
-    reply: str = Field(description="The message to show the customer, in plain text.")
-    needs_human: bool = Field(
-        description="True if a support agent should take over this conversation."
+
+class ChatDetail(str, Enum):
+    """What the chatbot can ask for. The values are ChatTurn's field names."""
+
+    ORDER_NUMBER = "order_number"
+    ITEM = "item"
+    AMOUNT = "amount"
+    DEVICE = "device"
+    DESCRIPTION = "description"
+    WANTED = "wanted"
+
+
+class ChatTurn(BaseModel):
+    """What the AI returns for one chat message: details first, then the reply.
+
+    The details come from the whole conversation. They are null until known.
+    """
+
+    problem: ChatProblem | None = Field(
+        description="The problem you are collecting details for, or null if none."
     )
+    wants_person: bool = Field(
+        description="True if the customer asks for a person or is very upset."
+    )
+    order_number: str | None = Field(description="Exactly as the customer wrote it.")
+    item: str | None = Field(description="The product it is about.")
+    amount: str | None = Field(description="The sum of money, with its currency.")
+    device: str | None = Field(description="The device or browser they use.")
+    description: str | None = Field(
+        description="What happened or why, in one or two sentences, in their language."
+    )
+    wanted: str | None = Field(description="What they would like to happen.")
+    asking_for: ChatDetail | None = Field(
+        description="The one detail that your reply asks for, or null if it asks for none."
+    )
+    reply: str = Field(description="The message to show the customer, in plain text.")
 
 
 # --- Draft reply (Phase 4 Module 3) --------------------------------------

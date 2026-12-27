@@ -52,7 +52,9 @@ Salesforce Einstein.
 | Dockerized: one-command `docker compose up`, persistent volume, healthcheck | ✅ |
 | Ready for Render + Neon: one service for the API and the agent workspace | ✅ |
 | E-commerce storefront (React + Vite + Tailwind) with "Raise a query" | ✅ |
-| Store chatbot: answers from help text + live products, hands over to a ticket | ✅ |
+| Store chatbot: answers from help text + live products, or collects the details of a problem and writes the ticket | ✅ |
+| One chat makes one ticket, with the whole conversation for the agent | ✅ |
+| Scripted customers that test the chatbot against the real AI | ✅ |
 | Rate limits on the public endpoints | ✅ |
 | Email the customer: confirmation, then the agent-approved reply (Gmail SMTP or Brevo) | ✅ |
 
@@ -141,9 +143,12 @@ app/
 │   ├── tracing.py       # LangSmith tracing status
 │   └── runner.py        # run_triage() + run_draft(), with latency + token-cost logging
 └── eval/
-    └── harness.py       # golden-set load + accuracy / P-R-F1 / confusion matrix
+    ├── harness.py       # golden-set load + accuracy / P-R-F1 / confusion matrix
+    └── chat_scenarios.py # plays the scripted customers and checks the result
 data/eval/golden_set.jsonl  # 18 human-labeled tickets (ground truth)
+data/eval/chat_scenarios.jsonl  # 30 scripted customers for the chatbot
 scripts/run_eval.py         # CLI: prints the triage scorecard
+scripts/run_chat_eval.py    # CLI: plays the scripted chats with the real AI
 scripts/create_agent.py     # CLI: adds an agent who can sign in
 tests/                      # pytest suite (no LLM calls, no network)
 Dockerfile                  # workspace build, layer-cached deps, baked model, non-root
@@ -263,13 +268,30 @@ so submitting a query triages it live, shows the result, and emails the customer
 ```bash
 curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
   -d '{"messages": [{"role": "user", "content": "Can I return a dress?"}]}'
-# {"reply": "...", "needs_human": false}
+# {"reply": "...", "asking_for": null, "ticket": null, "needs_human": false}
 ```
 
 It answers from `data/knowledge/vampgen.md` and the products at `STORE_PRODUCTS_URL`.
 **The help text is a copy of VampGen's help pages, so change both together.** The bot
-can't see orders or accounts. When `needs_human` is true, the store collects an email
-and sends it to `POST /tickets`.
+can't see orders or accounts.
+
+When a customer reports a problem, the bot asks for what the team needs, one detail at
+a time (`_NEEDED` in `app/chat.py` lists them per kind of problem). `asking_for` names
+the detail it wants next. Once nothing is missing, or the customer asks for a person,
+`ticket` holds the text of a ticket and the email address, if the customer gave one:
+
+1. Show `ticket.text` to the customer and ask for an email address.
+2. When they confirm, send `text`, `email`, `messages` (the conversation) and `chat_id`
+   (a random UUID for this chat) to `POST /tickets`. Sending a chat twice returns the
+   same ticket.
+3. Use a new `chat_id` for whatever they ask next.
+
+Test the bot against the real AI after every change to its instructions or model. This
+takes about 70 requests, most of a day on Groq's free plan:
+
+```bash
+python -m scripts.run_chat_eval
+```
 
 ### Agent workspace
 
