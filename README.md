@@ -92,7 +92,7 @@ token-cost logging.
 
 - **Python 3.13**
 - **LangChain** (LCEL) + **langchain-groq**
-- **Groq** (GPT-OSS 120B) — fast, free-tier LLM inference with enforced JSON schemas
+- **Groq** (GPT-OSS 120B) — fast, free-tier LLM inference with JSON schemas
 - **Pydantic v2** — typed schemas & validation
 - **ONNX Runtime** (`all-MiniLM-L6-v2`) — local embeddings, no PyTorch
 - **SQLAlchemy 2.0** on **SQLite** (local) or **Postgres + pgvector** (hosted) — tickets and their embeddings
@@ -287,7 +287,8 @@ the detail it wants next. Once nothing is missing, or the customer asks for a pe
 3. Use a new `chat_id` for whatever they ask next.
 
 Test the bot against the real AI after every change to its instructions or model. This
-takes about 70 requests, most of a day on Groq's free plan:
+takes about 70 requests, most of a day on Groq's free plan, and a live service with the
+same Groq account shares that limit:
 
 ```bash
 python -m scripts.run_chat_eval

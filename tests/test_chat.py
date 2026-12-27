@@ -75,12 +75,13 @@ def test_answers_with_policies_and_live_products(client, prompts):
         "asking_for": None,
         "ticket": None,
     }
-    [system, *conversation] = prompts[0]
+    [system, *conversation, answer_format] = prompts[0]
     assert "30 days from delivery" in system.content
     assert "Midnight Velvet Coat (Outerwear): $129.99 (was $159.99)" in system.content
     assert [(m.type, m.content) for m in conversation] == [
         ("human", "Hi"), ("ai", "Hello!"), ("human", "Can I return a coat?"),
     ]
+    assert all(field in answer_format.content for field in ChatTurn.model_fields)
 
 
 def test_never_sees_customer_tickets(client, submit, prompts):
@@ -189,7 +190,7 @@ def test_complete_details_become_a_ticket_to_check(client, agent, prompts, turns
         "Order: VG-1A2B3C4D\n"
         "Item: Midnight Velvet Coat\n"
         "What happened: It came with a torn sleeve.\n"
-        "What they want: A replacement",
+        "Request: A replacement",
         "email": "asha@example.com",
     }
     assert agent.get("/tickets").json() == []  # nothing is saved until they send it
@@ -221,6 +222,22 @@ def test_never_a_dead_end(client, prompts, turns):
     turns[:] = [turn("And the size?", **COMPLETE, asking_for="item")]
     assert ask(client, *["VG-1A2B3C4D"] * 15).json()["ticket"] is None
     assert ask(client, *["VG-1A2B3C4D"] * 17).json()["ticket"] is not None
+
+
+def test_no_more_than_four_questions_per_problem(client, prompts, turns):
+    turns[:] = [turn("Which order was it?", **TORN, asking_for="order_number")]
+    chat = ["My coat is torn", *["Which order was it?", "No idea"] * 4]
+    assert ask(client, *chat[:7]).json()["ticket"] is None
+    assert "enough questions" not in str(prompts[0])
+
+    ticket = ask(client, *chat).json()["ticket"]
+    assert "Order: not given" in ticket["text"]
+    assert "enough questions" in str(prompts[1])
+    assert len(prompts) == 2
+
+    # The next problem in the same chat gets its own four questions.
+    sent = "Thanks, our team has your message. Your ticket number is #42."
+    assert ask(client, *chat, sent, "My boots are torn too").json()["ticket"] is None
 
 
 def test_asking_for_a_person_is_enough(client, prompts, turns):
@@ -283,7 +300,7 @@ def test_card_numbers_reach_neither_the_ai_nor_the_database(agent, prompts):
     text = "Card 4111 1111 1111 1111 failed, tracking 4111111111111112"
     hidden = "Card [card number removed] failed, tracking 4111111111111112"
     ask(agent, text)
-    assert prompts[0][-1].content == hidden
+    assert prompts[0][1].content == hidden
     message = {"role": "user", "content": text}
     ticket_id = agent.post("/tickets", json={"text": text, "messages": [message]}).json()[
         "ticket_id"

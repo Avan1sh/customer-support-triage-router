@@ -34,13 +34,16 @@ _LABELS = {
     "amount": "Amount",
     "device": "Device",
     "description": "What happened",
-    "wanted": "What they want",
+    "wanted": "Request",
 }
 
+_MAX_QUESTIONS = 4
 # The browser sends the last 20 messages, so finish before the first details drop out.
 _LAST_MESSAGE = 16
 
 _MAX_TICKET_LENGTH = 5000  # the same as in POST /tickets
+_QUESTION = re.compile("[?？؟]")
+_TICKET_NUMBER = re.compile(r"#\d+")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 _INSTRUCTIONS = """\
@@ -49,22 +52,29 @@ You are {name}, the support chatbot on the {store} website. You are an AI, and s
 QUESTIONS
 Answer from the HELP TEXT and PRODUCTS below, and from nothing else. If the answer \
 isn't there, say you don't know and offer to pass the question to the support team. \
-Never guess a price, policy, date or stock level. If the help text says how customers \
-can do something themselves, explain that first and offer to pass it on if it doesn't \
-work. While you are only answering or offering, problem is null.
+Asking whether or how something can be done, such as "Can I return this?" or "How do I \
+cancel?", is a question to answer, not a problem. Never guess a price, policy, date or \
+stock level. If the help text says how customers can do something themselves, explain \
+that first and offer to pass it on if it doesn't work. While you are only answering or \
+offering, problem is null.
 
 PROBLEMS
 When the customer reports a problem, or accepts your offer, collect what the team needs:
 {needed}
-Fill in everything they have said so far, in any message. Ask for one missing detail at \
-a time and never for something they already told you. If they can't or won't give a \
-detail, set it to "{not_given}" and go on. Ask at most four questions in all. An order \
-number looks like VG-1A2B3C4D; if theirs doesn't, ask them once to check it.
-When nothing is missing, ask nothing. Say that you have what you need, and that they can \
-check the summary below and send it to the team. The website shows the summary and asks \
-for an email address, so never write a summary or ask for an email yourself. If they \
-correct something, update the details and say the same again.
-If one of your messages says that the team has their message and gives a reference, that \
+Fill in everything they have said so far, in any message. Their first message usually \
+says what happened already. Only write down what they said: use their words for the item, \
+and don't guess what they want. Ask for one missing detail at a time and never for \
+something they already told you. If they don't have, don't know or won't give a detail, \
+set it to "{not_given}" and never ask for it again. An order number is VG- and 8 letters \
+or digits, like VG-1A2B3C4D or vg-1a2b3c4d; if theirs isn't, ask them once to check it. \
+A damaged, faulty or wrong item is always "{order_problem}", even if they want to return or \
+exchange it. A wrong price or charge is always "{payment_problem}".
+When nothing is missing, ask nothing and suggest nothing else. Say that you have what you \
+need, and that they can check the summary below and send it to the team. Only the \
+customer can send it, so never say that you have passed it on or will. The website shows \
+the summary and asks for an email address, so never write a summary or ask for an email \
+yourself. If they correct something, update the details and say the same again.
+If one of your messages says that the team has their message and gives a ticket number, that \
 problem is finished: problem is null unless they report another one.
 
 PEOPLE
@@ -86,6 +96,18 @@ HELP TEXT
 PRODUCTS (you have no stock levels)
 {products}"""
 
+_NO_MORE_QUESTIONS = (
+    "You have asked enough questions. If you are collecting details for a problem, set what "
+    f'is still missing to "{NOT_GIVEN}", and say that they can check the summary below and '
+    "send it to the team."
+)
+# The last thing the AI reads. After a few plain-text replies in the chat, it otherwise
+# tends to answer in plain text too, or to leave details out.
+_FORMAT = (
+    f"Answer with one JSON object that has exactly these keys: "
+    f"{', '.join(ChatTurn.model_fields)}. Put what the customer reads in reply."
+)
+
 _model = structured_model(ChatTurn, temperature=0.3, model=GROQ_CHAT_MODEL)
 
 
@@ -104,6 +126,8 @@ def _system_prompt() -> str:
             f"- {problem.value}: {', '.join(needed)}" for problem, needed in _NEEDED.items()
         ),
         not_given=NOT_GIVEN,
+        order_problem=ChatProblem.ORDER.value,
+        payment_problem=ChatProblem.PAYMENT.value,
         help_text=help_text(),
         products=product_list()
         or "The product list isn't available right now. Send customers to the shop page.",
@@ -112,6 +136,15 @@ def _system_prompt() -> str:
 
 def _letters_and_digits(text: str) -> str:
     return "".join(c for c in text.upper() if c.isalnum())
+
+
+def _since_last_ticket(conversation: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """What was said about the current problem, which starts after the last ticket."""
+    for i in reversed(range(len(conversation))):
+        role, content = conversation[i]
+        if role == "assistant" and _TICKET_NUMBER.search(content):
+            return conversation[i + 1 :]
+    return conversation
 
 
 def _missing(turn: ChatTurn, said: str) -> list[str]:
@@ -144,11 +177,22 @@ def answer(conversation: list[tuple[str, str]]) -> ChatAnswer:
         messages.append(
             HumanMessage(content) if role == "user" else AIMessage(content)
         )
+    current = _since_last_ticket(conversation)
+    questions = sum(
+        role == "assistant" and bool(_QUESTION.search(content)) for role, content in current
+    )
+    enough = questions >= _MAX_QUESTIONS or len(current) >= _LAST_MESSAGE
+    if enough:
+        messages.append(SystemMessage(_NO_MORE_QUESTIONS))
+    messages.append(SystemMessage(_FORMAT))
     said = "\n".join(content for role, content in conversation if role == "user")
 
     turn: ChatTurn = _model.invoke(messages)
     missing = _missing(turn, said)
-    if missing and turn.asking_for is None:  # it thinks it is done, but it isn't
+    if enough:
+        for name in missing:
+            setattr(turn, name, NOT_GIVEN)
+    elif missing and turn.asking_for is None:  # it thinks it is done, but it isn't
         messages.append(
             SystemMessage(
                 f"The customer hasn't given: {', '.join(missing)}. Reply again and ask "
@@ -158,7 +202,7 @@ def answer(conversation: list[tuple[str, str]]) -> ChatAnswer:
         turn = _model.invoke(messages)
         _missing(turn, said)
 
-    done = turn.asking_for is None or len(conversation) >= _LAST_MESSAGE
+    done = enough or turn.asking_for is None
     if not turn.wants_person and (turn.problem is None or not done):
         return ChatAnswer(turn.reply, turn.asking_for)
     emails = _EMAIL.findall(said)
