@@ -34,7 +34,7 @@ _LABELS = {
     "amount": "Amount",
     "device": "Device",
     "description": "What happened",
-    "wanted": "What they want",
+    "wanted": "Request",
 }
 
 # The browser sends the last 20 messages, so finish before the first details drop out.
@@ -64,7 +64,7 @@ When nothing is missing, ask nothing. Say that you have what you need, and that 
 check the summary below and send it to the team. The website shows the summary and asks \
 for an email address, so never write a summary or ask for an email yourself. If they \
 correct something, update the details and say the same again.
-If one of your messages says that the team has their message and gives a reference, that \
+If one of your messages says that the team has their message and gives a ticket number, that \
 problem is finished: problem is null unless they report another one.
 
 PEOPLE

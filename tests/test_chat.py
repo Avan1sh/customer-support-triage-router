@@ -189,7 +189,7 @@ def test_complete_details_become_a_ticket_to_check(client, agent, prompts, turns
         "Order: VG-1A2B3C4D\n"
         "Item: Midnight Velvet Coat\n"
         "What happened: It came with a torn sleeve.\n"
-        "What they want: A replacement",
+        "Request: A replacement",
         "email": "asha@example.com",
     }
     assert agent.get("/tickets").json() == []  # nothing is saved until they send it
