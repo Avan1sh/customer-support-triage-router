@@ -61,3 +61,5 @@ Body measurements in inches, not garment measurements.
 ## Restocks
 Core pieces such as the Midnight Velvet Coat are restocked regularly. Seasonal and
 limited drops are made once and not repeated.
+The website doesn't show stock levels. Stock is checked when an order is placed, so a
+sold-out size can't be ordered.

@@ -1,11 +1,15 @@
 import json
 import threading
 
+import httpx
 from langchain_core.runnables import RunnableLambda
+from langchain_groq import ChatGroq
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app import graph
+from app import llm as llm_module
+from app.config import GROQ_MODEL
 from app.db import session as db_session
 from app.db.models import Ticket
 from app.draft import _build_inputs
@@ -46,12 +50,35 @@ def test_closest_tickets_come_first(submit):
     assert closest[0] == SimilarTicket("Billing", "three")
 
 
-def test_schema_is_enforced_by_the_model():
-    request = structured_model(EscalationDecision).steps[0].kwargs["response_format"]
-    assert request["json_schema"]["strict"] is True
-    schema = request["json_schema"]["schema"]
-    assert set(schema["required"]) == set(schema["properties"])
-    json.dumps(request)
+def test_answers_follow_the_schema_or_are_asked_for_again(monkeypatch):
+    decision = {
+        "should_escalate": False, "signals": [], "severity": "Low", "reasoning": "Calm."
+    }
+    plain_text = {"error": {"code": "json_validate_failed", "failed_generation": "Hi!"}}
+    message = {"role": "assistant", "content": json.dumps(decision)}
+    answers = [
+        httpx.Response(400, json=plain_text),
+        httpx.Response(200, json={
+            "id": "1", "object": "chat.completion", "created": 1, "model": GROQ_MODEL,
+            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        }),
+    ]
+    requests = []
+
+    def groq(request):
+        requests.append(json.loads(request.content))
+        return answers.pop(0)
+
+    client = httpx.Client(transport=httpx.MockTransport(groq))
+    model = ChatGroq(model=GROQ_MODEL, http_client=client)
+    monkeypatch.setattr(llm_module, "get_model", lambda *_: model)
+
+    answer = structured_model(EscalationDecision).invoke("Is this customer upset?")
+    assert answer == EscalationDecision(**decision)
+    assert len(requests) == 2
+    sent = requests[0]["response_format"]["json_schema"]
+    assert sent["strict"] is True
+    assert set(sent["schema"]["required"]) == set(sent["schema"]["properties"])
 
 
 def test_database_from_the_first_release_is_upgraded(tmp_path, monkeypatch):

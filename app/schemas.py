@@ -104,13 +104,14 @@ class ChatTurn(BaseModel):
         description="True if the customer asks for a person or is very upset."
     )
     order_number: str | None = Field(description="Exactly as the customer wrote it.")
-    item: str | None = Field(description="The product it is about.")
+    item: str | None = Field(description="The product it is about, in the customer's words.")
     amount: str | None = Field(description="The sum of money, with its currency.")
     device: str | None = Field(description="The device or browser they use.")
     description: str | None = Field(
-        description="What happened or why, in one or two sentences, in their language."
+        description="What happened or why, in one or two sentences, in their language. Keep "
+        "the dates, times and sizes they mention."
     )
-    wanted: str | None = Field(description="What they would like to happen.")
+    wanted: str | None = Field(description="What they would like to happen. Null if they haven't said.")
     asking_for: ChatDetail | None = Field(
         description="The one detail that your reply asks for, or null if it asks for none."
     )

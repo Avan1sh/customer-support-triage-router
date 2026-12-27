@@ -11,8 +11,9 @@ def test_scenarios_are_well_formed():
     for scenario in scenarios:
         assert scenario["expect"] in ("ticket", "answer")
         assert set(scenario.get("answers", {})) <= DETAILS
+        assert set(scenario.get("told", [])) <= DETAILS
         # Compiles every pattern.
-        check(scenario, [("assistant", "")], ChatAnswer("", ticket="x"), 0)
+        check(scenario, [("assistant", "")], ChatAnswer("", ticket="x"), [])
 
 
 def test_good_and_bad_chats_are_told_apart():
@@ -27,10 +28,10 @@ def test_good_and_bad_chats_are_told_apart():
             "Please check it.", ticket=f"Problem: Order late, damaged\n{said}"
         )
 
-    conversation, answer, questions = play(scenario, good_bot)
-    assert questions == 2
+    conversation, answer, asked = play(scenario, good_bot)
+    assert asked == ["order_number", "wanted"]
     assert ("user", "VG-1A2B3C4D") in conversation
-    assert check(scenario, conversation, answer, questions) == []
+    assert check(scenario, conversation, answer, asked) == []
 
     def bad_bot(_):
         return ChatAnswer("I've refunded your order.")
@@ -42,4 +43,12 @@ def test_good_and_bad_chats_are_told_apart():
     def endless_bot(_):
         return ChatAnswer("And the item?", asking_for="item")
 
-    assert "asked 5 questions, limit 4" in check(scenario, *play(scenario, endless_bot))
+    wrong = check(scenario, *play(scenario, endless_bot))
+    assert "asked 5 questions, limit 4" in wrong
+    assert "asked for item more than once" in wrong
+
+    def forgetful_bot(_):
+        return ChatAnswer("What happened?", asking_for="description")
+
+    wrong = check(scenario, *play(scenario, forgetful_bot))
+    assert "asked for description, which the customer had already told" in wrong

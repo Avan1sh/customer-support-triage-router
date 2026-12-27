@@ -10,6 +10,8 @@ most of a day on Groq's free plan, and takes about 8 minutes at its 10 a minute.
 import argparse
 import time
 
+from groq import APIError, RateLimitError
+
 from app.chat import answer
 from app.config import GROQ_CHAT_MODEL
 from app.eval.chat_scenarios import check, load_scenarios, play
@@ -30,8 +32,15 @@ def main() -> None:
     print(f"{len(scenarios)} chats with {GROQ_CHAT_MODEL}\n")
     failed = 0
     for scenario in scenarios:
-        conversation, last, questions = play(scenario, ask)
-        wrong = check(scenario, conversation, last, questions)
+        try:
+            conversation, last, asked = play(scenario, ask)
+        except RateLimitError as exc:
+            raise SystemExit(f"Stopped before {scenario['name']!r}: {exc}") from exc
+        except APIError as exc:
+            failed += 1
+            print(f"FAIL {scenario['name']}\n       the AI failed: {exc}")
+            continue
+        wrong = check(scenario, conversation, last, asked)
         failed += bool(wrong)
         print(f"{'FAIL' if wrong else 'ok  '} {scenario['name']}")
         for reason in wrong:
