@@ -206,6 +206,19 @@ def test_made_up_order_number_is_dropped_and_asked_for(client, prompts, turns):
     assert "hasn't given: order_number" in prompts[1][-1].content
 
 
+def test_asks_for_what_the_team_needs_first(client, prompts, turns):
+    charged_twice = {
+        "problem": "Payment", "order_number": "VG-1A2B3C4D", "description": "Charged twice.",
+    }
+    turns[:] = [
+        turn("Which item was it?", **charged_twice, asking_for="item"),
+        turn("How much was it?", **charged_twice, asking_for="amount"),
+    ]
+    reply = ask(client, "I was charged twice for VG-1A2B3C4D").json()
+    assert (reply["reply"], reply["asking_for"]) == ("How much was it?", "amount")
+    assert "ask for amount" in prompts[1][-1].content
+
+
 def test_customer_who_lacks_a_detail_can_still_send(client, prompts, turns):
     turns[:] = [turn(**{**COMPLETE, "order_number": "not given"})]
     ticket = ask(client, "Torn, and I lost the order number").json()["ticket"]
