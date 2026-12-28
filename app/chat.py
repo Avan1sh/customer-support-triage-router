@@ -192,7 +192,8 @@ def answer(conversation: list[tuple[str, str]]) -> ChatAnswer:
     if enough:
         for name in missing:
             setattr(turn, name, NOT_GIVEN)
-    elif missing and turn.asking_for is None:  # it thinks it is done, but it isn't
+    # It thinks it is done, or asks for something the team can do without.
+    elif missing and turn.asking_for not in _NEEDED[turn.problem]:
         messages.append(
             SystemMessage(
                 f"The customer hasn't given: {', '.join(missing)}. Reply again and ask "
