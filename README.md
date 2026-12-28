@@ -1,66 +1,52 @@
-# Customer Support Triage & Resolution Router
+# Customer Support Triage Router
 
-An AI-powered system that reads incoming customer-support tickets and automatically
-**classifies**, **prioritizes**, **summarizes**, and **routes** them to the right team —
-built with LangChain on top of Groq-hosted LLMs.
+This service sorts incoming support tickets with an LLM. Each ticket gets a category, a
+priority, a one-sentence summary, a team and a reply deadline. A second check decides
+whether a senior agent should take it.
 
-![Python](https://img.shields.io/badge/Python-3.13-blue)
-![LangChain](https://img.shields.io/badge/LangChain-LCEL-green)
-![LLM](https://img.shields.io/badge/LLM-Groq%20(GPT--OSS%20120B)-orange)
-![Status](https://img.shields.io/badge/status-in%20development-yellow)
+Agents sign in to a web workspace to work the queue, correct the triage and answer
+customers. The model drafts replies, and an agent has to send them.
 
----
+The backend is FastAPI, LangGraph and SQLAlchemy, on SQLite or Postgres. The models run on
+Groq, `openai/gpt-oss-120b` by default. The frontend is React.
 
-## Why this exists
+## What happens to a ticket
 
-Support teams waste hours manually tagging, prioritizing, and routing tickets.
-This system automates that triage layer so human agents spend time *resolving*
-issues, not sorting them — the same pattern used by Zendesk AI, Intercom Fin, and
-Salesforce Einstein.
+1. `POST /tickets` checks the text (3 to 5,000 characters) and blanks out anything that
+   passes as a card number.
+2. Two model calls run in parallel. One triages the ticket and gets the three most similar
+   past tickets as precedent. The other looks for reasons to escalate, such as anger, a
+   legal threat or a customer writing in for the third time.
+3. Lookup tables in `app/routing.py` turn the result into a team and a deadline.
+4. The ticket is saved and the customer gets a reference number. The confirmation email
+   and the draft reply are done in the background. Escalated tickets get no draft unless
+   an agent asks for one.
 
----
+| Priority | Reply within | If escalated |
+|---|---|---|
+| Critical | 1 hour | 1 hour |
+| High | 4 hours | 2 hours |
+| Medium | 24 hours | 12 hours |
+| Low | 72 hours | 36 hours |
 
-## Features
-
-| Capability | Status |
+| Category | Team |
 |---|---|
-| Classify ticket category (Billing / Technical / Account / Feature Request / Complaint) | ✅ |
-| Detect priority / urgency (Low → Critical) | ✅ |
-| One-sentence issue summary | ✅ |
-| Validated, typed output (Pydantic schema, not fragile strings) | ✅ |
-| Deterministic routing to team + SLA assignment | ✅ |
-| Auto-escalation of Critical tickets | ✅ |
-| Single LCEL pipeline (`prompt | model | route`) | ✅ |
-| Concurrent processing via `.batch()` | ✅ |
-| Few-shot prompting for edge-case accuracy | ✅ |
-| Embeddings + semantic similarity (MiniLM on ONNX Runtime) | ✅ |
-| Ticket history & persistence (SQLAlchemy on SQLite or Postgres) | ✅ |
-| Search for similar past tickets in the same database (pgvector on Postgres) | ✅ |
-| RAG-augmented triage (retrieve precedent → ground the decision) | ✅ |
-| Tickets are kept, marked "Needs sorting", when the AI is unavailable | ✅ |
-| LangGraph stateful workflow (nodes + edges + state) | ✅ |
-| Escalation detector + conditional branch (senior queue, tighter SLA) | ✅ |
-| Response-drafting agent (RAG + generative, with human-review skip) | ✅ |
-| Agent workspace: sign-in, reviewed replies, status, reassignment, SLA countdowns, history | ✅ |
-| Agent corrections feed back into the precedent used for triage | ✅ |
-| FastAPI service for tickets, replies and analytics | ✅ |
-| Analytics endpoint (SQL GROUP BY: by priority/category/status/team) | ✅ |
-| Routers + dependency injection + input guardrails + auto OpenAPI docs | ✅ |
-| Observability: structured JSON logs, request middleware, LangSmith-ready | ✅ |
-| Per-ticket cost + latency capture (token accounting across the graph) | ✅ |
-| Evaluation harness: golden set, accuracy, per-class P/R/F1, confusion matrix | ✅ |
-| Dockerized: one-command `docker compose up`, persistent volume, healthcheck | ✅ |
-| Ready for Render + Neon: one service for the API and the agent workspace | ✅ |
-| E-commerce storefront (React + Vite + Tailwind) with "Raise a query" | ✅ |
-| Store chatbot: answers from help text + live products, or collects the details of a problem and writes the ticket | ✅ |
-| One chat makes one ticket, with the whole conversation for the agent | ✅ |
-| Scripted customers that test the chatbot against the real AI | ✅ |
-| Rate limits on the public endpoints | ✅ |
-| Email the customer: confirmation, then the agent-approved reply (Gmail SMTP or Brevo) | ✅ |
+| Billing | Billing Team |
+| Technical | Technical Support |
+| Account | Account Management |
+| Feature Request | Product Team |
+| Complaint | Customer Success |
 
----
+Critical tickets go to the team's `(Escalation)` queue. Escalated ones go to
+`Senior Escalation - <team>`.
 
-## Architecture (current)
+If Groq is down or over its limit, the ticket is still saved. It goes in as a high-priority
+complaint with a summary that starts "Needs sorting", and an agent sets the right values.
+
+When an agent corrects a category, similar tickets that arrive later are triaged with the
+corrected one as precedent.
+
+## Architecture
 
 ```mermaid
 flowchart TD
@@ -79,295 +65,222 @@ flowchart TD
     W -->|agent approves| MAIL["Email: reply"]
 ```
 
-Triage and the escalation check run in parallel. The customer gets their
-confirmation as soon as the ticket is saved; drafting happens afterwards.
+The graph is in `app/graph.py`. The API calls it through `run_triage()` in
+`app/observability/runner.py`, which logs latency and token use for each ticket as JSON.
 
-The LangGraph workflow in `app/graph.py` orchestrates the flow; the API invokes
-it via `app/observability/runner.py::run_triage()`, which adds latency and
-token-cost logging.
+Embeddings are stored in the same database as the tickets. They come from
+all-MiniLM-L6-v2, which runs locally on ONNX Runtime. Postgres searches them with pgvector.
+On SQLite, `app/db/session.py` registers an equivalent distance function, so both run the
+same query.
 
----
+[docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) explains the design decisions and what would
+have to change for much higher volume.
 
-## Tech stack
+## Running it
 
-- **Python 3.13**
-- **LangChain** (LCEL) + **langchain-groq**
-- **Groq** (GPT-OSS 120B) — fast, free-tier LLM inference with JSON schemas
-- **Pydantic v2** — typed schemas & validation
-- **ONNX Runtime** (`all-MiniLM-L6-v2`) — local embeddings, no PyTorch
-- **SQLAlchemy 2.0** on **SQLite** (local) or **Postgres + pgvector** (hosted) — tickets and their embeddings
-- **FastAPI** + **Uvicorn** — HTTP service
-- **React** + **Vite** + **Tailwind CSS** — e-commerce storefront client
-- **smtplib** (Gmail SMTP) or **Brevo's API** — customer email notifications
-- **Docker** + **docker-compose** — containerized, one-command deploy
-
----
-
-## Project structure
-
-```
-app/
-├── config.py        # env loading + key check (once)
-├── llm.py           # model factory — the only place that builds the LLM client
-├── chat.py          # customer chatbot
-├── knowledge.py     # what the chatbot knows: help text + live products
-├── auth.py          # agent accounts + sign-in sessions
-├── schemas.py       # Pydantic contracts: Category, Priority, TicketTriage, RoutedTicket
-├── triage.py        # triage_chain: prompt | structured model (few-shot)
-├── routing.py       # deterministic team + SLA rules (no LLM)
-├── pipeline.py      # full chain: triage | route
-├── embeddings.py    # embedding model factory (MiniLM on ONNX)
-├── precedent.py     # finds similar past tickets in the ticket database
-├── rag.py           # RAG-augmented triage chain (retrieve → augment → generate)
-├── escalation.py    # cheap LLM detector for senior-human escalation signals
-├── draft.py         # response-drafting chain (RAG + generative, temp=0.3)
-├── graph.py         # LangGraph workflow: triage + escalation (parallel) → route → persist
-├── service.py       # process_ticket(): pre-LangGraph orchestrator (now superseded by graph.py)
-├── db/
-│   ├── models.py        # SQLAlchemy ORM: Ticket, TicketEmbedding, TicketEvent, Agent, AgentSession
-│   ├── session.py       # engine + SessionLocal + init_db (also upgrades older databases)
-│   └── repository.py    # TicketRepository — the only SQL-speaking code (+ analytics)
-├── api/
-│   ├── main.py          # FastAPI app (thin): lifespan + middleware + include_router
-│   ├── schemas.py       # API DTOs: TicketRequest/Response, TicketDetail, ...
-│   ├── dependencies.py  # repository + current_agent (dependency injection)
-│   ├── rate_limit.py    # per-visitor limits on the public endpoints
-│   ├── web.py           # serves the built agent workspace
-│   └── routers/
-│       ├── health.py    # GET /health
-│       ├── auth.py      # agent sign-in and sign-out
-│       ├── tickets.py   # create, list, update, draft, reply
-│       └── analytics.py # GET /analytics
-├── observability/
-│   ├── logger.py        # structured JSON logging
-│   ├── tracing.py       # LangSmith tracing status
-│   └── runner.py        # run_triage() + run_draft(), with latency + token-cost logging
-└── eval/
-    ├── harness.py       # golden-set load + accuracy / P-R-F1 / confusion matrix
-    └── chat_scenarios.py # plays the scripted customers and checks the result
-data/eval/golden_set.jsonl  # 18 human-labeled tickets (ground truth)
-data/eval/chat_scenarios.jsonl  # 30 scripted customers for the chatbot
-scripts/run_eval.py         # CLI: prints the triage scorecard
-scripts/run_chat_eval.py    # CLI: plays the scripted chats with the real AI
-scripts/create_agent.py     # CLI: adds an agent who can sign in
-tests/                      # pytest suite (no LLM calls, no network)
-Dockerfile                  # workspace build, layer-cached deps, baked model, non-root
-render.yaml                 # hosting on Render, see docs/DEPLOY.md
-docker-compose.yml          # one-command run + persistent volume + healthcheck
-.dockerignore               # keeps .venv/secrets/local DBs out of the image
-store/                      # e-commerce storefront (React + Vite + Tailwind)
-├── src/App.jsx             # the store + "Raise a query" modal (calls /api/tickets)
-├── src/Workspace.jsx       # agents: ticket list + TicketPanel.jsx
-├── src/Dashboard.jsx       # agents: live KPIs and charts
-└── vite.config.js          # dev server + /api proxy to the backend (no CORS in dev)
-app/notifications/email.py  # customer email (Brevo or SMTP; dry-run without credentials)
-experiments/         # learning scripts (Modules 1–9)
-run_triage.py        # demo: triage only
-run_pipeline.py      # demo: triage + routing (batched)
-```
-
----
-
-## Setup
-
-```powershell
-# 1. Create & activate a virtual environment (Python 3.13)
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# 2. Install dependencies
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-
-# 3. Add your Groq API key
-Copy-Item .env.example .env
-notepad .env          # paste your key from https://console.groq.com/keys
-```
-
-## Usage
-
-### CLI demo
-
-```powershell
-python run_pipeline.py
-```
-
-```
-[High    ] Billing         -> Billing Team                 (SLA 4h)
-[Critical] Technical       -> Technical Support (Escalation) (SLA 1h)
-...
-```
-
-### Run the API
-
-```powershell
-$env:PYTHONPATH="."
-python -m uvicorn app.api.main:app
-# interactive Swagger UI at http://127.0.0.1:8000/docs
-```
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/tickets` | Triage, route and save a ticket |
-| `POST` | `/chat` | Chatbot reply to a conversation; says if a person is needed |
-| `GET` | `/health` | Liveness probe |
-| `POST` | `/auth/login`, `/auth/logout` | Agent sign-in and sign-out |
-| `GET` | `/tickets` 🔒 | List tickets (`?status=&priority=&team=&search=&limit=&offset=`) |
-| `GET` | `/tickets/{id}` 🔒 | One ticket with its draft and history |
-| `PATCH` | `/tickets/{id}` 🔒 | Change status, priority, category, team or assignee |
-| `POST` | `/tickets/{id}/draft` 🔒 | Write a new AI draft |
-| `POST` | `/tickets/{id}/reply` 🔒 | Email the customer an approved reply |
-| `GET` | `/analytics` 🔒 | Aggregate counts by priority/category/status/team |
-
-🔒 needs a signed-in agent.
+You need a [Groq API key](https://console.groq.com/keys). The free plan is enough to try it:
+each ticket takes up to three model calls, and the plan allows 10 a minute.
 
 ```bash
-curl -X POST http://127.0.0.1:8000/tickets \
-  -H "Content-Type: application/json" \
-  -d '{"text": "I was double-charged and want a refund."}'
+git clone https://github.com/Avan1sh/customer-support-triage-router.git
+cd customer-support-triage-router
+cp .env.example .env
 ```
 
-### Run with Docker (one command)
+Set `GROQ_API_KEY` in `.env`, then use either Docker or a local Python.
+
+### With Docker
 
 ```bash
-docker compose up --build        # builds image + starts the API
-# API at http://localhost:8001  (host port 8001 -> container 8000)
-docker compose down              # stop (keeps data in the named volume)
-docker compose down -v           # stop and wipe the volume
-```
-
-The image bakes in the embedding model (works offline); the Groq key is injected
-at runtime from `.env` (never baked in); tickets persist in a named volume. The same
-container serves the agent workspace at http://localhost:8001/workspace.
-
-### Put it online
-
-[docs/DEPLOY.md](docs/DEPLOY.md) has the steps for Render's free plan with a Neon
-database, and for connecting VampGen's chat window.
-
-### Run the storefront (React + Vite + Tailwind)
-
-```powershell
-cd store
-npm install
-npm run dev        # opens http://localhost:5173
-```
-
-A demo e-commerce site with a "Raise a query" form. The Vite dev server proxies
-`/api/*` to the backend (set `VITE_API_TARGET`, default `http://localhost:8001`),
-so submitting a query triages it live, shows the result, and emails the customer.
-
-> On Windows, if the project folder contains spaces or `&`, `npm run dev` can
-> break — run `node node_modules/vite/bin/vite.js` instead, or use a hyphenated
-> folder name (as a cloned GitHub repo would have).
-
-### Chatbot
-
-`POST /chat` takes the conversation so far and returns the reply:
-
-```bash
-curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
-  -d '{"messages": [{"role": "user", "content": "Can I return a dress?"}]}'
-# {"reply": "...", "asking_for": null, "ticket": null, "needs_human": false}
-```
-
-It answers from `data/knowledge/vampgen.md` and the products at `STORE_PRODUCTS_URL`.
-**The help text is a copy of VampGen's help pages, so change both together.** The bot
-can't see orders or accounts.
-
-When a customer reports a problem, the bot asks for what the team needs, one detail at
-a time (`_NEEDED` in `app/chat.py` lists them per kind of problem). `asking_for` names
-the detail it wants next. Once nothing is missing, or the customer asks for a person,
-`ticket` holds the text of a ticket and the email address, if the customer gave one:
-
-1. Show `ticket.text` to the customer and ask for an email address.
-2. When they confirm, send `text`, `email`, `messages` (the conversation) and `chat_id`
-   (a random UUID for this chat) to `POST /tickets`. Sending a chat twice returns the
-   same ticket.
-3. Use a new `chat_id` for whatever they ask next.
-
-Test the bot against the real AI after every change to its instructions or model. This
-takes about 70 requests, most of a day on Groq's free plan, and a live service with the
-same Groq account shares that limit:
-
-```bash
-python -m scripts.run_chat_eval
-```
-
-### Agent workspace
-
-Create an agent, then sign in at http://localhost:5173/workspace:
-
-```powershell
-python -m scripts.create_agent you@example.com "Your Name"
-# with Docker:
+docker compose up --build -d
 docker compose exec api python -m scripts.create_agent you@example.com "Your Name"
 ```
 
-Run it again with the same email to reset the password. Set `COOKIE_SECURE=true`
-in `.env` once the site is served over HTTPS.
+The second command asks for a password and creates your sign-in. The workspace is at
+http://localhost:8001/workspace and the API docs are at http://localhost:8001/docs.
 
-### Email notifications
+Tickets are kept in a Docker volume. `docker compose down -v` deletes them.
 
-Set Gmail SMTP or a Brevo key in `.env` (see `.env.example`). With neither, the app
-runs in dry-run (composes + logs the email, never sends).
+### Without Docker
 
-### Tests
+This needs Python 3.13, and Node.js 22 for the frontend.
 
-```powershell
+```bash
+python -m venv .venv
+source .venv/bin/activate          # PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m scripts.create_agent you@example.com "Your Name"
+python -m uvicorn app.api.main:app --port 8001
+```
+
+The first ticket is slow because it downloads the embedding model (80 MB).
+
+Start the frontend in a second terminal:
+
+```bash
+cd store
+npm install
+npm run dev
+```
+
+http://localhost:5173 is a small demo shop with a contact form. The agent pages are at
+`/workspace` and `/dashboard`. The dev server forwards `/api` to port 8001; set
+`VITE_API_TARGET` if the API runs somewhere else.
+
+To see the triage without a server or a database, run `python run_pipeline.py`. It sorts
+four sample tickets:
+
+```
+[High    ] Billing         -> Billing Team                 (SLA 4h)
+[High    ] Technical       -> Technical Support            (SLA 4h)
+[Low     ] Account         -> Account Management           (SLA 72h)
+[Critical] Technical       -> Technical Support (Escalation) (SLA 1h)
+```
+
+## API
+
+```bash
+curl -X POST http://localhost:8001/tickets \
+  -H "Content-Type: application/json" \
+  -d '{"text": "I was charged twice for order 1042 and want one payment refunded.", "email": "customer@example.com"}'
+```
+
+```json
+{
+  "ticket_id": 1,
+  "category": "Billing",
+  "priority": "High",
+  "summary": "Customer was charged twice for order 1042 and requests a refund for one of the payments.",
+  "assigned_team": "Billing Team",
+  "sla_hours": 4,
+  "escalated": false,
+  "email_queued": false
+}
+```
+
+`email_queued` is false here because no mail account was configured. You can also send
+requests from the docs page at `/docs`.
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| POST | `/tickets` | public | Triage and save a ticket |
+| POST | `/chat` | public | Chatbot reply |
+| GET | `/health` | public | Liveness check |
+| POST | `/auth/login`, `/auth/logout` | public | Start or end an agent session |
+| GET | `/auth/me`, `/auth/agents` | agent | The signed-in agent; everyone a ticket can be assigned to |
+| GET | `/tickets` | agent | List, with `status`, `priority`, `team`, `search`, `limit` and `offset` |
+| GET | `/tickets/teams` | agent | Teams a ticket can be moved to |
+| GET | `/tickets/{id}` | agent | One ticket with its draft and history |
+| PATCH | `/tickets/{id}` | agent | Change status, priority, category, team or assignee |
+| POST | `/tickets/{id}/draft` | agent | Write a new draft |
+| POST | `/tickets/{id}/reply` | agent | Email a reply to the customer |
+| GET | `/analytics` | agent | Counts by priority, category, status and team |
+
+Agent sessions use an httpOnly cookie and last 12 hours. A visitor can send 10 tickets and
+30 chat messages per 10 minutes. After five wrong passwords for an account, the same visitor
+has to wait 15 minutes.
+
+### Chatbot
+
+`POST /chat` answers questions from a help file and a product list, and collects the details
+when a customer reports a problem. It keeps no state, so the client sends the conversation
+each time (20 messages at most):
+
+```json
+{"messages": [{"role": "user", "content": "How long do I have to return something?"}]}
+```
+
+`asking_for` in the response names the detail the bot wants next. Once it has everything, or
+the customer asks for a person, `ticket` holds the text of a ticket. Show that to the
+customer, and if they agree, post it to `/tickets` with their email, the conversation as
+`messages`, and a random UUID as `chat_id`. Posting the same `chat_id` again returns the
+ticket that already exists.
+
+The demo shop has no chat window, so you need your own client for this endpoint. The help
+file in `data/knowledge/` and the order number format in `app/chat.py` were written for one
+particular shop. For yours, change those along with `STORE_NAME`, `KNOWLEDGE_FILE` and
+`STORE_PRODUCTS_URL`.
+
+## Configuration
+
+`.env.example` documents every setting. These are the ones you are most likely to need:
+
+| Variable | Purpose |
+|---|---|
+| `GROQ_API_KEY` | Required |
+| `GROQ_MODEL` | Model for triage and drafts, and for the other calls unless they have their own |
+| `DATABASE_URL` | SQLite file by default; takes a Postgres URL (pgvector required) |
+| `BREVO_API_KEY`, or `SMTP_USERNAME` and `SMTP_PASSWORD` | Outgoing email. Without either, messages are printed to the log and not sent |
+| `EMAIL_FROM` | Sender address |
+| `ALLOWED_ORIGINS` | Sites whose pages may call the API; all by default |
+| `COOKIE_SECURE` | Set to `true` behind HTTPS |
+| `CLIENT_IP_HEADER` | Header with the visitor's address, if you run behind a proxy |
+
+[docs/DEPLOY.md](docs/DEPLOY.md) covers hosting on Render with a Neon database. The store
+name, product URL and allowed origin in `render.yaml` belong to one shop, so replace them.
+
+## Tests
+
+```bash
 pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-They run on SQLite. To run them on Postgres too, set `TEST_DATABASE_URL` to an empty
-database with pgvector; the tests delete everything in it.
+The tests replace the model with fixed answers and run on a temporary SQLite file. Set
+`TEST_DATABASE_URL` to run them on Postgres, but point it at an empty database: they delete
+everything in it.
 
-### Evaluation
+### Triage accuracy
 
-```powershell
-$env:PYTHONPATH="."; python scripts\run_eval.py
+`python -m scripts.run_eval` scores the triage prompt against the 18 labelled tickets in
+`data/eval/golden_set.jsonl`. With `openai/gpt-oss-120b` in December 2026:
+
+| | Correct |
+|---|---|
+| Category | 18 of 18 |
+| Priority | 10 of 18 |
+| Priority, within one level | 17 of 18 |
+
+Priority is the weak spot, and 18 tickets is a small sample. The script tests the prompt in
+`app/triage.py`, which gets no past tickets. The API uses the one in `app/rag.py`, which
+hasn't been scored.
+
+The script sends five requests at a time, so on Groq's free plan it stops with a 429 error.
+For the figures above, the same 18 tickets were sent one by one.
+
+`python -m scripts.run_chat_eval` plays 30 scripted customers against the chatbot. That
+takes about 70 requests, most of a day's allowance on the free plan.
+
+## Known limitations
+
+- Drafts are written from the ticket and similar past tickets only. The model can't see
+  orders or payments but sometimes writes as if it had checked them, so read a draft
+  before you send it.
+- Customers' answers to emails go to the `EMAIL_FROM` inbox. They aren't added to the
+  ticket.
+- Ticket text goes to Groq as written. Card numbers are the only thing removed.
+- Every agent can see and change every ticket. There are no roles.
+- Rate limits and sign-in blocks are held in memory, so they reset on restart and aren't
+  shared between processes.
+- The similarity search reads every stored embedding. Past some tens of thousands of
+  tickets it will need an index.
+- There is no migration tool. `init_db()` adds missing tables and nullable columns at
+  startup, and anything beyond that is manual.
+
+## Layout
+
 ```
-
-Triage is measured against a human-labeled golden set (`data/eval/golden_set.jsonl`):
-
+app/            the service: graph, prompts, routing rules, chatbot
+  api/          FastAPI routes, rate limits, request and response models
+  db/           tables, queries, engine setup
+  eval/         scoring for the two evaluation scripts
+store/          React app: demo shop, agent workspace, dashboard
+scripts/        create an agent, run the evaluations
+data/           chatbot help file, labelled tickets, scripted chats
+experiments/    standalone scripts from early development, not used by the service
+tests/          pytest suite
 ```
-== ACCURACY ==
-  Category            :  94.4%
-  Priority (exact)    :  66.7%
-  Priority (within 1) : 100.0%   (priority is ordinal + subjective)
-```
-
-These figures were measured with Llama 3.3 70B, which Groq has since retired. Run
-the eval again to get them for the current model.
-
-Reports per-category precision/recall/F1 and a confusion matrix so prompt/model
-changes can be evaluated as a measurable regression test, not a guess.
-
----
-
-## Documentation
-
-- [Go live on Render](docs/DEPLOY.md)
-- [System design & scaling](docs/SYSTEM_DESIGN.md) — architecture, trade-offs, scaling to 10k tickets/min
-
-## Screenshots
-
-<!-- Capture these from the running app and drop them in docs/screenshots/ —
-     they'll render here automatically once committed:
-![Storefront — raise a query](docs/screenshots/store.png)
-![Interactive API docs (Swagger)](docs/screenshots/swagger.png)
-![Evaluation scorecard](docs/screenshots/eval.png)
--->
-
-Run the storefront (`npm run dev` in `store/`) and the API to see the live
-triage flow, or open the auto-generated API docs at `/docs`.
-
----
 
 ## License
 
 [MIT](LICENSE)
-
----
-
-*Built as a hands-on study of production LLM application engineering.*
